@@ -1388,10 +1388,24 @@ bool ONScripter::processText()
         return true;
     }
     else if (ch == '#') {
-        readColor(&sentence_font.color, script_h.getStringBuffer() + string_buffer_offset);
-        readColor(&ruby_font.color, script_h.getStringBuffer() + string_buffer_offset);
-        string_buffer_offset += 7;
-        return true;
+        /* Umineko-RU 4.x: the Siesta line "...с соглашением #1516 и
+         * запросом..." carries a '#' followed by non-hex text. The
+         * reference ONScripter-RU scans the six chars after '#' first
+         * (processText disasm 0x2a3ca: digit 0x30..0x39 or
+         * (ch|0x20)-0x41 <= 5) and only then calls readColor; a '#'
+         * that fails the scan falls through to the literal-draw path
+         * (flag at +0x25cc, the saved char is rendered as a glyph).
+         * The port called readColor unconditionally, so convHexToDec
+         * hit ' ' and killed the game with "not valid character for
+         * color." Gate the color switch on isColorTag() - the same
+         * seven-byte shape already used for width measurement - and
+         * let a non-tag '#' render literally. */
+        if (isColorTag(script_h.getStringBuffer() + string_buffer_offset)) {
+            readColor(&sentence_font.color, script_h.getStringBuffer() + string_buffer_offset);
+            readColor(&ruby_font.color, script_h.getStringBuffer() + string_buffer_offset);
+            string_buffer_offset += 7;
+            return true;
+        }
     }
     else if (ch == '(' &&
              (!english_mode ||
