@@ -77,7 +77,8 @@
         { "name": "Rose Guns Days: The Best", "tested": true, "status": "playable" },
         { "name": "Umineko no Naku Koro ni", "tested": true, "status": "playable" },
         { "name": "Umineko no Naku Koro ni Chiru", "tested": true, "status": "playable" },
-        { "name": "Umineko no Naku Koro ni Hane", "tested": true, "status": "playable" }
+        { "name": "Umineko no Naku Koro ni Hane", "tested": true, "status": "playable" },
+        { "name": "Umineko no Naku Koro ni Tsubasa", "tested": true, "status": "playable" }
       ]
     }
   ]
