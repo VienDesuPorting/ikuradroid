@@ -40,11 +40,11 @@ int Cfg::Display::Flags;//=SDL_HWSURFACE;
 
 // Audio settings
 int Cfg::Audio::Frequency=44100;
-// 8192 samples per buffer (~185mS): the Android OpenSL ring holds
+// 16384 samples per buffer (~370mS): the Android OpenSL ring holds
 // only a couple of these chunks, and the historic 4096 (~93mS) left
 // music clicking in LMM/CP and the Ikura GDL titles whenever a GC or
 // scheduler stall outlasted the queued-ahead audio
-int Cfg::Audio::Buffersize=8192;
+int Cfg::Audio::Buffersize=16384;
 int Cfg::Audio::Buffercount=6;
 
 int Cfg::Audio::Channels=2;
@@ -99,7 +99,7 @@ void Cfg::Reset(){
 
 	// Audio settings
 	Cfg::Audio::Frequency=44100;
-	Cfg::Audio::Buffersize=8192;
+	Cfg::Audio::Buffersize=16384;
 	Cfg::Audio::Buffercount=6;
 	Cfg::Audio::Channels=2;
 	Cfg::Audio::CDROM=-1;
