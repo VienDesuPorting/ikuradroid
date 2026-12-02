@@ -48,7 +48,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DEFAULT_AUDIOBUF 4096
+// Same raise as DEFAULT_AUDIOBUF in ONScripter.cpp: the Android
+// OpenSL ring underran on the historic 4096-sample chunk
+#define DEFAULT_AUDIOBUF 8192
 #define AVI_FINISH_EVENT 12345
 
 #define AVIFILE_VERSION 747

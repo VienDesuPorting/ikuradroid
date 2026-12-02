@@ -28,7 +28,11 @@
 /* Hidden "this" pointer for the audio functions */
 #define _THIS SDL_AudioDevice *this
 
-#define NUM_BUFFERS 2 /* -- Don't lower this! */
+/* Three queued buffers: with the 8192-sample chunks the SDL audio
+   thread now rides on, one missed fill window (~185mS of GC or
+   scheduler stall) still drains the other queued buffers instead of
+   clicking through an underrun. */
+#define NUM_BUFFERS 3 /* -- Don't lower this! */
 
 struct SDL_PrivateAudioData
 {
