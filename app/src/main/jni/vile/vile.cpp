@@ -340,6 +340,17 @@ int main(int argc,char **argv){
 				LogError("Could not open soundfont: %s",argv[i]);
 			}
 		}
+		else if(!strcmp(argv[i],"--upscale") && i+1<argc){
+			// Select the software upscaler for the game frame
+			uString arg=argv[++i];
+			if(arg=="hq2x"){
+				Cfg::Video::Upscaler=arg;
+				VILE_STAGE("Upscaler: %s",arg.c_str());
+			}
+			else{
+				LogError("Invalid upscaler: %s",argv[i]);
+			}
+		}
 
 
 		// Reconfigure system settings
@@ -1556,6 +1567,7 @@ void ViLE::Help(){
 	LogMessage("Video configuration:");
 	LogMessage("\t--disable-video\t\t\tDo not load any video resources");
 	LogMessage("\t--disable-overlay\t\tDisable hardware video rendering");
+	LogMessage("\t--upscale NAME\t\t\tSoftware upscaler (hq2x)");
 	LogMessage("");
 	LogMessage("Other:");
 	LogMessage("\t--config PATH\t\t\tSpecify configuration file");

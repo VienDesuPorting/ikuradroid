@@ -42,6 +42,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class MainActivity extends AppCompatActivity
@@ -215,6 +216,11 @@ public class MainActivity extends AppCompatActivity
                 Intent intent = new Intent(this, org.libsdl.app.SDLActivity.class);
                 intent.putExtra("fname", game.getName());
                 intent.putExtra("fpath", game.getParent());
+                // The sharpness option rides along only when set; off
+                // stays the engine default (no --upscale argument).
+                if (getSharpnessHqx()) {
+                        intent.putExtra("upscale", "hq2x");
+                }
                 startActivity(intent);
         }
 
@@ -1234,6 +1240,14 @@ public class MainActivity extends AppCompatActivity
                                                 pickFolder();
                                         }
                                 });
+                content.findViewById(R.id.menu_settings_row).setOnClickListener(
+                                new View.OnClickListener() {
+                                        @Override
+                                        public void onClick(View v) {
+                                                popup.dismiss();
+                                                showSettingsSheet();
+                                        }
+                                });
                 content.findViewById(R.id.menu_about_row).setOnClickListener(
                                 new View.OnClickListener() {
                                         @Override
@@ -1281,6 +1295,65 @@ public class MainActivity extends AppCompatActivity
                         y = anchorPos[1] - popupHeight;
                 }
                 popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
+        }
+
+        // ------------------------------------------------------------------
+        // Settings sheet: engine options. The sharpness row mirrors the
+        // in-game Skip toggle (label + status subtitle, a tap flips it);
+        // the option travels to SDL_main as a command line argument and
+        // takes effect the next time a game starts.
+        // ------------------------------------------------------------------
+
+        private void showSettingsSheet() {
+                final BottomSheetDialog sheet = new BottomSheetDialog(this);
+                LinearLayout root = (LinearLayout) LayoutInflater.from(this)
+                                .inflate(R.layout.sheet_settings, null);
+                LinearLayout items = (LinearLayout) root
+                                .findViewById(R.id.settings_items);
+
+                // The one option so far: the software upscaler for the
+                // game frame (HQ2x). A tap flips it; the sheet stays
+                // open so the new state shows on the row itself.
+                View row = LayoutInflater.from(this)
+                                .inflate(R.layout.sheet_settings_item, items, false);
+                ((ImageView) row.findViewById(R.id.settings_icon))
+                                .setImageResource(R.drawable.ic_menu_settings);
+                ((TextView) row.findViewById(R.id.settings_text))
+                                .setText(R.string.sharpness_label);
+                final TextView sub = (TextView) row.findViewById(R.id.settings_sub);
+                sub.setVisibility(View.VISIBLE);
+                updateSharpnessRow(sub);
+                row.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                                setSharpnessHqx(!getSharpnessHqx());
+                                updateSharpnessRow(sub);
+                        }
+                });
+                items.addView(row);
+
+                sheet.setContentView(root);
+                sheet.show();
+        }
+
+        /** Reflects the sharpness pref on the settings row subtitle. */
+        private void updateSharpnessRow(TextView sub) {
+                sub.setText(getSharpnessHqx()
+                                ? R.string.sharpness_on : R.string.sharpness_off);
+        }
+
+        /** Engine options live in their own prefs file. */
+        private static final String PREFS_SETTINGS = "settings";
+        private static final String KEY_SHARPNESS = "sharpness";
+
+        private boolean getSharpnessHqx() {
+                return getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
+                                .getBoolean(KEY_SHARPNESS, false);
+        }
+
+        private void setSharpnessHqx(boolean on) {
+                getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
+                                .edit().putBoolean(KEY_SHARPNESS, on).apply();
         }
 
         // Returning from the storage settings screen or from a finished

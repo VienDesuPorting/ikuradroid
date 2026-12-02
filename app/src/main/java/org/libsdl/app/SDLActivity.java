@@ -85,6 +85,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     public static String gCurrentDirectoryPath;
     public static String gCurrentSavePath;
 
+    // The launcher's sharpness option rides along as the "--upscale"
+    // argument (see getArguments; parsed in jni/vile/vile.cpp).
+    public static String gUpscale;
+
     // Auto-skip toggle: the engine holds CTRL while the user reads the
     // in-game menu's skip entry; any touch releases it (SDLSurface).
     public static boolean skip;
@@ -358,6 +362,12 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     protected String[] getArguments() {
         // The engine parses "--save FOLDER" (vile.cpp); the working
         // directory needs no argument - nativeInit chdir'ed already.
+        // The sharpness option from the launcher's settings sheet
+        // rides along when set; unset stays the engine default (off).
+        if (gUpscale != null) {
+            return new String[] { "--save", gCurrentSavePath,
+                                  "--upscale", gUpscale };
+        }
         return new String[] { "--save", gCurrentSavePath };
     }
 
@@ -376,8 +386,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         mHasFocus = true;
         mNextNativeState = NativeState.INIT;
         mCurrentNativeState = NativeState.INIT;
-        // IkuraDroid: the skip toggle must not leak into the next session
+        // IkuraDroid: the skip toggle and the sharpness option must
+        // not leak into the next session
         skip = false;
+        gUpscale = null;
     }
     
     protected SDLSurface createSDLSurface(Context context) {
@@ -453,6 +465,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         String fName = launchIntent.getStringExtra("fname");
         String fPath = launchIntent.getStringExtra("fpath");
         gCurrentDirectoryPath = fPath + "/" + fName;
+
+        // Optional engine option from the launcher's settings sheet
+        // (null = unset, see getArguments).
+        gUpscale = launchIntent.getStringExtra("upscale");
 
         // Savegames live IN THE GAME FOLDER (like the PC engine does it):
         // the app-private getExternalFilesDir(null) (Android/data/...)

@@ -56,6 +56,7 @@ uString Cfg::Audio::Soundfont="GeneralUser GS FluidSynth v1.43.sf2";
 bool Cfg::Video::Overlay=true;
 int Cfg::Video::Framecount=6;
 bool Cfg::Video::Enabled=true;
+uString Cfg::Video::Upscaler="";
 
 // Default system settings
 uString Cfg::System::Logfile="";
@@ -110,6 +111,7 @@ void Cfg::Reset(){
 	Cfg::Video::Overlay=true;
 	Cfg::Video::Framecount=6;
 	Cfg::Video::Enabled=true;
+	Cfg::Video::Upscaler="";
 
 	// Default system settings
 	Cfg::System::Logfile="";
