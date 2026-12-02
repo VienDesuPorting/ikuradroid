@@ -37,17 +37,14 @@
 
 #include <android/log.h>
 
-#if 0
+/* Logging on (upstream keeps this whole block behind #if 0, so none
+ * of the driver lines ever reached logcat): the device-open lines are
+ * the only runtime trace of the chunk size the audio ring really
+ * opened with - "Try to open ... samples N" is the ring marker. */
 #define LOG_TAG   "SDL_openslES"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-//#define LOGV(...)  __android_log_print(ANDROID_LOG_VERBOSE,LOG_TAG,__VA_ARGS__)
 #define LOGV(...)
-#else
-#define LOGE(...)
-#define LOGI(...)
-#define LOGV(...)
-#endif
 
 /*
 #define SL_SPEAKER_FRONT_LEFT            ((SLuint32) 0x00000001)
