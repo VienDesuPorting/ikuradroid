@@ -16,9 +16,14 @@
  * beats the kanji/halfwidth-kana garbage the same bytes produce in
  * CP932, and vice versa for Japanese originals. Localization notes are
  * trimmed before the result leaves the module - a trailing
- * ", Russian Patch" or "(rus)" makes VNDB searches miss, while a real
- * subtitle after a comma ("Sharin no Kuni, Himawari no Shoujo") is
- * kept, because only marker words are cut.
+ * ", Russian Patch" or "(rus)", a "by <team>" credit, a "v4.0" patch
+ * version or an "ep5-ep8" episode tag all make VNDB searches miss,
+ * while a real subtitle after a comma ("Sharin no Kuni, Himawari no
+ * Shoujo") is kept, because only junk tokens are cut. When that
+ * trimming had to touch the caption and the same define block carries
+ * a versionstr, the versionstr's own (equally trimmed) title is the
+ * original's pre-patch name and wins over the translators' caption.
+ * "versionstr" also remains the fallback when no caption exists.
  *
  * versionstr values run through the same decoder: they carry raw
  * CP932/CP1251 bytes, and NewStringUTF aborts the whole process when
@@ -315,8 +320,83 @@ static bool ons_word_is_marker(const char *w, size_t len)
     return false;
 }
 
-/* True when every space-separated word of tail is a marker word. */
-static bool ons_tail_is_markers(const char *tail)
+/* True for version tokens: "v4.0", "V4.19.13", "ver1.001" - v or ver
+ * directly followed by digits and dots, nothing else. */
+static bool ons_token_is_version(const char *w, size_t len)
+{
+    size_t i = 0;
+    if (i >= len || (w[i] | 0x20) != 'v') return false;
+    i++;
+    if (i + 1 < len && (w[i] | 0x20) == 'e' && (w[i + 1] | 0x20) == 'r') i += 2;
+    if (i >= len || w[i] < '0' || w[i] > '9') return false;
+    for (; i < len; i++) {
+        if ((w[i] < '0' || w[i] > '9') && w[i] != '.') return false;
+    }
+    return true;
+}
+
+/* True for episode tokens: "ep4", "EP4", "ep5-ep8", "ep1-4" - the
+ * first segment carries the ep prefix, later range endpoints may drop
+ * it. Bare digits alone are NOT episode tokens: "5" stays a word. */
+static bool ons_token_is_episode(const char *w, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        if (i == 0) {
+            if (len < 3 || (w[0] | 0x20) != 'e' || (w[1] | 0x20) != 'p')
+                return false;
+            i = 2;
+        }
+        else if (i + 2 <= len && (w[i] | 0x20) == 'e' &&
+                 (w[i + 1] | 0x20) == 'p') {
+            i += 2;
+        }
+        if (i >= len || w[i] < '0' || w[i] > '9') return false;
+        while (i < len && w[i] >= '0' && w[i] <= '9') i++;
+        if (i < len) {
+            if (w[i] != '-') return false;
+            i++;
+        }
+    }
+    return true;
+}
+
+/* Edge punctuation stripped from a token before a junk check. */
+static size_t ons_token_strip_punct(const char *w, size_t len,
+                                    size_t *start)
+{
+    *start = 0;
+    while (len > 0 && (w[0] == '(' || w[0] == '[' || w[0] == '"' ||
+                       w[0] == '\'')) {
+        w++;
+        len--;
+        (*start)++;
+    }
+    while (len > 0 && (w[len - 1] == '.' || w[len - 1] == ',' ||
+                       w[len - 1] == ';' || w[len - 1] == ':' ||
+                       w[len - 1] == '!' || w[len - 1] == '?' ||
+                       w[len - 1] == ')' || w[len - 1] == ']' ||
+                       w[len - 1] == '"' || w[len - 1] == '\'')) {
+        len--;
+    }
+    return len;
+}
+
+/* One whitespace-separated token as localization junk: a marker word,
+ * a version or an episode token, punctuation edges ignored. */
+static bool ons_token_is_junk(const char *w, size_t len)
+{
+    size_t start;
+    len = ons_token_strip_punct(w, len, &start);
+    w += start;
+    if (len == 0) return false;
+    return ons_word_is_marker(w, len) ||
+           ons_token_is_version(w, len) ||
+           ons_token_is_episode(w, len);
+}
+
+/* True when every space-separated word of tail is a junk token. */
+static bool ons_tail_all_junk(const char *tail)
 {
     const char *p = tail;
     bool any = false;
@@ -325,59 +405,166 @@ static bool ons_tail_is_markers(const char *tail)
         if (!*p) break;
         const char *w = p;
         while (*p && *p != ' ' && *p != '\t') p++;
-        if (!ons_word_is_marker(w, (size_t)(p - w))) return false;
+        if (!ons_token_is_junk(w, (size_t)(p - w))) return false;
         any = true;
     }
     return any;
 }
 
-/* Drops trailing localization notes: "..., Russian Patch" after the
- * last comma (only when all its words are markers, so real subtitles
- * survive) and a "(rus)"-style trailing parenthesis. */
-static void ons_cut_patch_suffixes(char *s)
+/* True when any token of the string is junk - used to reject a
+ * versionstr candidate that is as patched as the caption it would
+ * replace. */
+static bool ons_contains_junk_token(const char *s)
+{
+    const char *p = s;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *w = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        if (ons_token_is_junk(w, (size_t)(p - w))) return true;
+    }
+    return false;
+}
+
+/* Cuts a trailing " by <team>" credit clause: everything from the
+ * last space-bounded "by" onwards. Original window-title captions
+ * never credit anyone; fan patches do ("... by Golden Abyss"). */
+static void ons_cut_by_clause(char *s)
+{
+    for (;;) {
+        size_t n = strlen(s);
+        if (n < 5) return;
+        size_t hit = 0;
+        for (size_t i = n - 4; i > 0; i--) {
+            if (s[i] == ' ' && (s[i + 1] | 0x20) == 'b' &&
+                (s[i + 2] | 0x20) == 'y' &&
+                (s[i + 3] == ' ' || s[i + 3] == '\t')) {
+                hit = i;
+                break;
+            }
+        }
+        if (!hit) return;
+        s[hit] = 0;
+        ons_trim(s);
+    }
+}
+
+/* Cuts a trailing "(ep5-ep8)"- or "[Patch v2]"-style bracketed group
+ * whose contents are all junk tokens; "(rus)" is the classic case. */
+static void ons_cut_bracket_group(char *s)
+{
+    for (;;) {
+        size_t n = strlen(s);
+        if (n < 3 || (s[n - 1] != ')' && s[n - 1] != ']')) return;
+        char open = (s[n - 1] == ')') ? '(' : '[';
+        char *lp = strrchr(s, open);
+        if (!lp || lp == s) return;
+        if (!ons_tail_all_junk(lp + 1)) return;
+        *lp = 0;
+        ons_trim(s);
+    }
+}
+
+/* Cuts a trailing run of junk tokens with no comma or bracket to
+ * anchor it: "Title Russian", "Title EP4", "Title Patch v2" - the
+ * debris a translator leaves inside the window title itself. A lone
+ * marker word only goes when it is long enough to be unambiguous
+ * ("Russian" yes, "ru"/"rus"/"per" no): a real title can end in
+ * almost any short romanization, but not in "russian". Version and
+ * episode tokens are unambiguous at any length. */
+static void ons_cut_trailing_junk_run(char *s)
+{
+    for (;;) {
+        size_t n = strlen(s);
+        size_t pos = n, run_start = n, run_tokens = 0;
+        while (pos > 0) {
+            size_t e = pos;
+            while (e > 0 && s[e - 1] != ' ' && s[e - 1] != '\t') e--;
+            if (e == pos) return;                    /* lone spaces */
+            if (!ons_token_is_junk(s + e, pos - e)) break;
+            run_start = e;
+            run_tokens++;
+            pos = e;
+            while (pos > 0 && (s[pos - 1] == ' ' || s[pos - 1] == '\t')) pos--;
+        }
+        if (run_tokens == 0) return;
+        if (run_tokens == 1) {
+            size_t start;
+            size_t len = ons_token_strip_punct(s + run_start, n - run_start,
+                                               &start);
+            if (!(ons_token_is_version(s + run_start + start, len) ||
+                  ons_token_is_episode(s + run_start + start, len) ||
+                  (ons_word_is_marker(s + run_start + start, len) &&
+                   len >= 4)))
+                return;
+        }
+        s[run_start] = 0;
+        ons_trim(s);
+    }
+}
+
+/* The localization-note pipeline: by-clauses, bracket groups, comma
+ * tails, version tails and bare trailing junk runs, in a loop until
+ * nothing changes - one cut often exposes the next ("... v4.0
+ * (ep5-ep8) by Golden Abyss" -> "... v4.0" -> "..."). */
+static void ons_cut_version_tail(char *s);
+static void ons_cut_localization(char *s)
 {
     bool cut = true;
     while (cut && s[0]) {
         cut = false;
-        char *last_comma = strrchr(s, ',');
-        if (last_comma) {
-            if (ons_tail_is_markers(last_comma + 1)) {
-                *last_comma = 0;
-                ons_trim(s);
-                cut = true;
-            }
+
+        /* Stranded separators: an inner cut can leave a comma behind
+         * ("Chiru, ver1.001" -> "Chiru,"), and a space-dash pair after
+         * a by-clause cut ("Title - by Team" -> "Title -"). */
+        size_t n = strlen(s);
+        size_t e = n;
+        while (e > 0 && (s[e - 1] == ',' || s[e - 1] == ';' ||
+                        s[e - 1] == ':')) e--;
+        if (e >= 2 && s[e - 1] == '-' &&
+            (s[e - 2] == ' ' || s[e - 2] == '\t')) e -= 2;
+        if (e != n) {
+            s[e] = 0;
+            ons_trim(s);
+            cut = true;
             continue;
         }
-        size_t n = strlen(s);
-        if (n > 0 && s[n - 1] == ')') {
-            char *lp = strrchr(s, '(');
-            if (lp && (size_t)(lp - s) < n - 1 &&
-                ons_tail_is_markers(lp + 1)) {
-                *lp = 0;
-                ons_trim(s);
-                cut = true;
-            }
+
+        char *last_comma = strrchr(s, ',');
+        if (last_comma && ons_tail_all_junk(last_comma + 1)) {
+            *last_comma = 0;
+            ons_trim(s);
+            cut = true;
+            continue;
         }
+
+        size_t before = strlen(s);
+        ons_cut_by_clause(s);
+        ons_cut_bracket_group(s);
+        ons_cut_version_tail(s);
+        ons_cut_trailing_junk_run(s);
+        cut = strlen(s) != before;
     }
 }
 
-/* Cuts a " ver1.004"-style tail off a versionstr value: a space, then
- * ver/Ver/VER directly followed by a digit and nothing but digits and
- * dots until the end. */
+/* Cuts a " ver1.004"-style tail off a versionstr value - also the
+ * "v4.0" patch flavor: a space, then v or ver directly followed by a
+ * digit and nothing but digits and dots until the end. */
 static void ons_cut_version_tail(char *s)
 {
     size_t n = strlen(s);
-    for (size_t i = 4; i < n; i++) {
-        if (s[i - 4] != ' ' && s[i - 4] != '\t') continue;
-        char v = s[i - 3] | 0x20;
-        char e = s[i - 2] | 0x20;
-        char r = s[i - 1] | 0x20;
-        if (v != 'v' || e != 'e' || r != 'r') continue;
-        if (s[i] < '0' || s[i] > '9') continue;
-        size_t j = i;
-        while (j < n && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.')) j++;
-        if (j == n) {
-            s[i - 4] = 0;
+    for (size_t i = 3; i < n; i++) {
+        if (s[i - 1] != ' ' && s[i - 1] != '\t') continue;
+        if ((s[i] | 0x20) != 'v') continue;
+        size_t j = i + 1;
+        if (j + 1 < n && (s[j] | 0x20) == 'e' && (s[j + 1] | 0x20) == 'r')
+            j += 2;
+        if (s[j] < '0' || s[j] > '9') continue;
+        size_t k = j;
+        while (k < n && ((s[k] >= '0' && s[k] <= '9') || s[k] == '.')) k++;
+        if (k == n) {
+            s[i - 1] = 0;
             ons_trim(s);
         }
         break;
@@ -509,9 +696,11 @@ bool ONScripterProbeTitle(const char *dir, char *out, size_t outlen)
                                            sizeof(define_caption))) {
                         have_define_caption = true;
                     }
-                    if (have_define_caption || define_ended) {
-                        if (have_define_caption || have_any_caption) break;
-                    }
+                    /* A define caption alone no longer stops the scan:
+                     * the versionstr of the same define block may hold
+                     * the original's own title (see the selection below).
+                     * Only a post-define caption still ends it. */
+                    if (define_ended && have_any_caption) break;
                 }
             }
             else if (!have_versionstr && llen > 10 &&
@@ -532,29 +721,71 @@ bool ONScripterProbeTitle(const char *dir, char *out, size_t outlen)
             line = nl + 1;
         }
 
+        /* The caption is the tile name unless the translators trashed it.
+         * When the trimming had to touch the caption AND the same define
+         * block carries a versionstr, that versionstr is the original's
+         * own title+version line, so its equally trimmed value is the
+         * pre-patch name and wins - unless it still carries junk
+         * itself. Umineko's Russian releases are the case in point:
+         * caption "Umineko Chiru Russian v4.0 (ep5-ep8) by Golden
+         * Abyss" over versionstr "Umineko no Naku Koro ni Chiru,
+         * ver1.001". */
         const char *via = NULL;
+        char caption[256];
+        char raw_caption[256];
+        const char *caption_via = NULL;
         if (have_define_caption) {
-            snprintf(out, outlen, "%s", define_caption);
-            via = "define caption";
+            snprintf(caption, sizeof(caption), "%s", define_caption);
+            caption_via = "define caption";
         }
         else if (have_any_caption) {
-            snprintf(out, outlen, "%s", any_caption);
-            via = "caption";
+            snprintf(caption, sizeof(caption), "%s", any_caption);
+            caption_via = "caption";
         }
-        else if (have_versionstr) {
+        if (caption_via) {
+            snprintf(raw_caption, sizeof(raw_caption), "%s", caption);
+            ons_trim(raw_caption);
+            ons_cut_localization(caption);
+        }
+
+        char verstr[256];
+        bool have_verstr = false;
+        if (have_versionstr) {
             /* versionstr is stored raw - decode it the same way caption
              * values are decoded. Passing the raw bytes on is fatal:
              * NewStringUTF aborts the process on non-UTF-8 input. */
-            if (!ons_decode_caption((const unsigned char *)versionstr,
-                                    strlen(versionstr), out, outlen)) {
-                ons_ascii_sanitize(versionstr, out, outlen);
+            if (ons_decode_caption((const unsigned char *)versionstr,
+                                   strlen(versionstr), verstr,
+                                   sizeof(verstr))) {
+                ons_normalize_ideographic_space(verstr);
             }
-            ons_normalize_ideographic_space(out);
-            ons_cut_version_tail(out);
+            else {
+                ons_ascii_sanitize(versionstr, verstr, sizeof(verstr));
+            }
+            ons_cut_version_tail(verstr);
+            ons_cut_localization(verstr);
+            ons_trim(verstr);
+            have_verstr = verstr[0] != 0;
+        }
+
+        if (caption_via) {
+            bool caption_patched = strcmp(caption, raw_caption) != 0;
+            if (caption_patched && have_verstr && strlen(verstr) >= 2 &&
+                !ons_contains_junk_token(verstr)) {
+                snprintf(out, outlen, "%s", verstr);
+                via = "versionstr over patched caption";
+            }
+            else {
+                snprintf(out, outlen, "%s", caption);
+                via = caption_via;
+            }
+        }
+        else if (have_verstr) {
+            snprintf(out, outlen, "%s", verstr);
             via = "versionstr";
         }
+
         if (via) {
-            ons_cut_patch_suffixes(out);
             ons_trim(out);
             if (strlen(out) >= 2 && strlen(out) <= outlen - 1) {
                 __android_log_print(ANDROID_LOG_INFO, "ONS",

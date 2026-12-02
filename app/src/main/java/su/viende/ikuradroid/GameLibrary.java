@@ -112,9 +112,13 @@ public final class GameLibrary {
      * NScripter tiles are searched by their script caption now (the
      * native probe in nscr/ons_title.cpp) - folders that were searched
      * by their raw folder name in earlier builds get one fresh try
-     * with the real title.
+     * with the real title. Version 4: the probe trims translator debris
+     * off the caption (credits, patch versions, episode tags) and
+     * prefers the script's versionstr title when the caption was
+     * trashed - folders that were searched with the polluted caption
+     * get one fresh try with the clean one.
      */
-    private static final int AUTO_COVER_MATCHER_VERSION = 3;
+    private static final int AUTO_COVER_MATCHER_VERSION = 4;
     private static final String INSTALL_DIR = "games";
 
     private GameLibrary() {
@@ -763,8 +767,11 @@ public final class GameLibrary {
      * of the define block - the same string the engine puts in the
      * window title - decoded from whichever of 0.txt / nscr_sec.dat /
      * nscript.dat the engine would read first, CP932 or CP1251, with
-     * localization tails like ", Russian Patch" trimmed off so VNDB
-     * cover searches hit. Returns null when nothing title-like is
+     * localization debris (", Russian Patch" tails, "by <team>"
+     * credits, "v4.0" patch versions, "ep5-ep8" episode tags) trimmed
+     * off so VNDB cover searches hit; when the caption carries such
+     * debris, the script's "versionstr" title - the original's own
+     * name - wins instead. Returns null when nothing title-like is
      * found; the tile keeps the folder name then.
      */
     private static String probeNscrTitle(File dir) {
