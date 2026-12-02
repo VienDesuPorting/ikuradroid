@@ -11,6 +11,9 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 #include "littlemaid.h"
@@ -18,8 +21,10 @@
 
 LMMTextview::LMMTextview(LittleMyMaid *Engine) : Textview(Engine) {
         SDL_Rect rect;
-        header=0;
         bar=0;
+        bar_fill=0;
+        bar_maxw=0;
+        last_fill=-1;
 
         // "SELECT" caption: the PC original prints it in plain white
         // at (111,7), directly onto the translucent window and without
@@ -54,22 +59,29 @@ LMMTextview::LMMTextview(LittleMyMaid *Engine) : Textview(Engine) {
                                         Resize(rect.w,rect.h);
                                         Set(winbase[i]);
                                 }
-                                if(i==LMMTV_HEADER){
-                                        // Speaker name plate (guarded: LMM winbase0 may
-                                        // carry fewer frames than the CP build)
-                                        header=new Printer(rect.x,rect.y,winbase[i]->w,
-                                                        winbase[i]->h);
-                                        header->Blit(winbase[i]);
-                                }
                                 if(i==LMMTV_POINTS_BAR){
-                                        // POINTS gauge fill: the PC engine composites every
-                                        // winbase0 frame at its WIPF header position, so the
-                                        // gauge is a static part of the dialog chrome (byte
-                                        // audits of Rio.arc show the affection scores are
-                                        // never bound to it - they live in script variables)
+                                        // POINTS gauge fill: winbase0 frame 15 is a
+                                        // 252x14 vertical gradient (no segments, no
+                                        // digits - pixel-audited against Chip.arc).
+                                        // The PC engine composites it clipped to the
+                                        // current score/cap ratio; the gauge itself is
+                                        // part of the frame 0 chrome (a recessed track)
+                                        // so only the moving fill edge is dynamic.
+                                        // Digits are NOT drawn here: the PC original
+                                        // prints numbers only on the status panel
+                                        // (STATUS.WIP rows with the stsnum glyph tiles),
+                                        // never inside the dialog bar.
                                         bar=new Widget(rect.x,rect.y,rect.w,rect.h);
                                         bar->Blit(winbase[i]);
                                         AddWidget(bar);
+                                        bar_maxw=rect.w;
+                                        // Keep the full-resolution fill sprite aside:
+                                        // Widget::Blit would clamp it to the live rect
+                                        // every refresh, and the rect shrinks as the
+                                        // score drops
+                                        bar_fill=SDL_ConvertSurfaceFormat(
+                                                        winbase[i],
+                                                        SDL_PIXELFORMAT_ARGB8888,0);
                                 }
                         }
                         SDL_FreeSurface(winbase[i]);
@@ -79,21 +91,71 @@ LMMTextview::LMMTextview(LittleMyMaid *Engine) : Textview(Engine) {
 }
 
 LMMTextview::~LMMTextview(){
+        if(bar_fill){
+                SDL_FreeSurface(bar_fill);
+        }
+}
+
+/*! \brief Clips the gauge fill to the live score ratio
+ *
+ *  RE of Maid.exe (bar renderer 0x408db0): the dialog POINTS bar
+ *  reads the global points pool var[0x7CF] (WORD 0x69970e in the
+ *  register file), clamps it to 0..100 and fills value*(width-2)/100
+ *  pixels of the winbase0 frame-15 gradient. The scripts drive this
+ *  var everywhere (S_001 =100, S_006 -=5 after the punks flee, 675
+ *  CALC records across 434 scripts); RefreshPoints() re-clips on
+ *  every printed line so mid-scene drops show up immediately. The
+ *  PC also animates the fill edge toward the new value and plays
+ *  SE p_up/p_down on changes; the port sets the fill directly (the
+ *  armed-pixel lerp of the original converges within a frame).
+ */
+void LMMTextview::RefreshPoints(){
+        if(!bar || !bar_fill || !bar_maxw){
+                return;
+        }
+        LittleMyMaid *engine=(LittleMyMaid*)this->engine;
+        int v=engine->GetVar(LMMVAR_POINTS_TRACKED);
+        if(v<0){
+                v=0;
+        }
+        if(v>100){
+                v=100;
+        }
+        if(v==last_fill){
+                return;
+        }
+        last_fill=v;
+
+        // Redraw the widget from the pristine fill sprite, clipped
+        int w=(bar_maxw*v)/100;
+        SDL_Rect src={0,0,w,bar_fill->h};
+        bar->Free();
+        if(w>0){
+                bar->Blit(bar_fill,&src,0);
+        }
+        // The remaining track stays as the chrome of frame 0 which the
+        // textview background already shows through the widget
 }
 
 void LMMTextview::PrintText(uString Title,uString Text){
-        if(header){
-                header->Clear();
-                header->Print(Title.c_str(),0);
-                header->SetVisible(true);
-        }
-        Textview::PrintText(Text);
+        // LMM has no dedicated nameplate: the PC original prints the
+        // speaker caption as the first line of the message body (the
+        // "[" "]" brackets are part of the script string itself - see
+        // the say records in the decompiled S_004/S_008). The historic
+        // header printer targeted winbase0 frame 25, which does not
+        // exist in the LMM build (16 frames), so the caption silently
+        // vanished; fold it into the text flow instead.
+        uString newstring=Title;
+        newstring+="\n";
+        newstring+=Text;
+        RefreshPoints();
+        Textview::PrintText(newstring);
 }
 
 void LMMTextview::PrintText(uString Text){
-        if(header){
-                header->SetVisible(false);
-        }
+        // No speaker caption on plain narration lines: keep the window
+        // body clean (the say path folds its caption in PrintText above)
+        RefreshPoints();
         Textview::PrintText(Text);
 }
 
@@ -110,5 +172,4 @@ void LMMTextview::HideSelectTitle(){
                 select->SetVisible(false);
         }
 }
-
 

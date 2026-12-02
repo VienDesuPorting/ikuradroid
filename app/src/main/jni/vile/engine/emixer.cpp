@@ -324,7 +324,7 @@ static bool PcmLooksLikeNoise(long Mean,int Zeros){
  *  Currently playing tracks are automatically faded out which will halt
  *  execution for some milliseconds whenever applicable.
  */
-bool EngineMixer::PlayMusic(RWops *Music){
+bool EngineMixer::PlayMusic(RWops *Music,int Replays){
 	// Try to load music resource
 
 	bool retval=false;
@@ -346,9 +346,10 @@ bool EngineMixer::PlayMusic(RWops *Music){
 			// The header says nothing about the payload: byte-swapped or
 			// truncated rips carry a perfectly valid RIFF shell around
 			// garbage PCM and play as white noise.  Measure the head of
-			// the data chunk and, once per process, drop a standalone
-			// probe WAV into the game folder so the rip can be verified
-			// on its own (play probe_bgm.wav on the device)
+			// the data chunk and log the verdict (the diagnostic
+			// WAV dump into the game folder is gone - writing files
+			// next to the game data surprised users and polluted the
+			// folder; the log stats carry the same information)
 			int doff=0,dlen=0,claimed=0,tag=-1;
 			if(WaveDataSpan(musicbuffer.buffer,size,&doff,&dlen,
 													&claimed,&tag) && tag==1){
@@ -370,22 +371,6 @@ bool EngineMixer::PlayMusic(RWops *Music){
 					LogVerbose("BGM data probe: mean=%ld peak=%d zeros=%d%% "
 							"of %d samples",mean,peak,zeros,n/2);
 				}
-				static bool probedone=false;
-				if(!probedone){
-					probedone=true;
-					int w=size<2200000?size:2200000;
-					FILE *tf=fopen("probe_bgm.wav","wb");
-					if(tf && fwrite(musicbuffer.buffer,1,w,tf)==(size_t)w){
-						LogWarning("BGM probe: wrote %d bytes of the track to "
-								"probe_bgm.wav in the game folder",w);
-					}
-					else{
-						LogVerbose("BGM probe: could not write probe_bgm.wav");
-					}
-					if(tf){
-						fclose(tf);
-					}
-				}
 			}
 			musicbuffer.ops = SDL_RWFromMem(musicbuffer.buffer,size);
 			musicbuffer.music  = Mix_LoadMUS_RW(musicbuffer.ops,0);
@@ -394,8 +379,21 @@ bool EngineMixer::PlayMusic(RWops *Music){
            // musicbuffer.music  = Mix_QuickLoad_WAV(musicbuffer.buffer);
            // musicbuffer.music = Mix_LoadMUS_RW(Music->ops);
 
+#ifdef IKURADROID_AUTODRIVE
+			// Headless parity diagnostics: report the wall-clock
+			// moment a music track halts - a loops=0 track fires it
+			// at its natural end, a loops=-1 track never does
+			Mix_HookMusicFinished([](){
+				fprintf(stderr,"[autodrive] music finished at %u\n",
+						SDL_GetTicks());
+			});
+#endif
 			if(musicbuffer.music){
-				if( Mix_PlayMusic( musicbuffer.music, -1 ) != -1 )
+				// Replays comes from the script record (the
+				// Will OP21 rep byte: 0 = play once, !=0 = loop
+				// forever); -1 keeps the historic infinite loop for
+				// every caller that does not care
+				if( Mix_PlayMusic( musicbuffer.music, Replays ) != -1 )
                     retval=true;
 			}
 			else{
@@ -412,6 +410,21 @@ bool EngineMixer::PlayMusic(RWops *Music){
 
 	return retval;
 }
+/*! \brief Fade the current music out, halting it at ramp end
+ *  \param Milliseconds Length of the volume ramp
+ *
+ *  Will OP29 "29 <u8 ticks>" fades the BGM volume to zero over
+ *  100*ticks milliseconds and stops the stream when the ramp
+ *  completes - the PC runs this in a worker thread; SDL_mixer
+ *  performs the same ramp inside the audio callback.
+ */
+void EngineMixer::FadeOutMusic(int Milliseconds){
+	if(musicbuffer.music){
+		LogVerbose("BGM fade out: %dmS",Milliseconds);
+		Mix_FadeOutMusic(Milliseconds);
+	}
+}
+
 /*! \brief Stops current music playback
  */
 void EngineMixer::StopMusic(){
@@ -500,6 +513,22 @@ void EngineMixer::StopSound(int Channel){
             soundbuffer[i].ops= 0;
 		}
 	}
+}
+
+/*! \brief Checks whether a sound channel is still playing
+ *  \param Channel Channel to query
+ *  \return True if the channel holds a sample that has not ended yet
+ *
+ *  Mirrors the PC original's sub_41F1C0(3) channel-liveness probe the
+ *  script dispatcher runs every frame: the LMM voice watchdog arms a
+ *  "finish the ANM cycle, then freeze" kill on the voice-driven track
+ *  as soon as this goes false for the voice channel.
+ */
+bool EngineMixer::IsSoundPlaying(int Channel){
+	if(Channel>=0 && Channel<AUDIO_CHANNELS){
+		return soundbuffer[Channel].sound && Mix_Playing(Channel);
+	}
+	return false;
 }
 
 /*! \brief Pauses background music

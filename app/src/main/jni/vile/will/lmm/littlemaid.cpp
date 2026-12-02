@@ -15,6 +15,10 @@
 
 #include "littlemaid.h"
 #include "lmmtv.h"
+#include "../../common/cfg.h"
+#include "../../common/savegame.h"
+#include <cstdio>
+#include <cerrno>
 
 LittleMyMaid::LittleMyMaid(uString Path) : EngineWill(640,480) {
 	// LMM scripts use the CP-era grammar: short argument blocks for
@@ -23,6 +27,16 @@ LittleMyMaid::LittleMyMaid(uString Path) : EngineWill(640,480) {
 	// LMM-only trap: OP02 choice items carry a leading u16 parameter
 	// (byte-verified; CP items go straight to the caption)
 	choice_params=true;
+
+	// PC-faithful "opening already watched" latch. On the PC,
+	// word_698770[2000] (= var 0x7D0) lives past the script flush and
+	// survives every New Game for the process lifetime; S_001 shows
+	// its skip prompt only when it is non-zero. Android has no
+	// persistent .data, so restore it from the raw latch file before
+	// the boot chain (the ctor prealloc already zeroed the
+	// block). First launch ever: no file -> latch 0 -> autoplay once,
+	// exactly like a fresh PC install.
+	opening_watched=ReadOpeningLatch();
 
 	// Add resources (ARC-8, same container family as Critical Point)
 	AddBGM(new ArchiveWillARC(Path+"Bgm.arc"));
@@ -39,6 +53,103 @@ LittleMyMaid::LittleMyMaid(uString Path) : EngineWill(640,480) {
 
 	// Boot the script chain (START.SCR -> BRAND.SCR -> MAINMENU.SCR)
 	EventGameDialog(VD_TITLE);
+}
+
+/*! \brief latch file: read side
+ *
+ *  Path mirrors Savegame::Savename (Cfg::Path::save + "/"), name
+ *  "LMMaid.opening" - the dot keeps it out of the <NativeID><index>
+ *  pattern the SDLActivity save-migration scan matches, so the file
+ *  is never touched by anything but this code.
+ */
+bool LittleMyMaid::ReadOpeningLatch(){
+	bool retval=false;
+	uString path=Cfg::Path::save;
+	if(path.length()){
+		path+="/";
+	}
+	path+="LMMaid.opening";
+	FILE *rf=fopen(path.c_str(),"rb");
+	if(rf){
+		int c=fgetc(rf);
+		fclose(rf);
+		retval=(c=='1');
+	}
+	if(!retval){
+		// savegame seed: a save slot can only be written
+		// in-game, past S_002's latch record, so any existing
+		// savegame proves the opening was already watched. Covers
+		// installs upgraded from older builds (no LMMaid.opening
+		// was ever written there) and players who always exited
+		// mid-opening (S_002 never loaded, the latch never armed -
+		// and without the skip prompt there was no other way out,
+		// a catch-22). NB: Savename prepends Cfg::Path::save itself
+		for(int i=0;i<999 && !retval;i++){
+			retval=EDL_ReadableFile(Savegame::Savename(NativeID(),i));
+		}
+	}
+	return retval;
+}
+
+/*! \brief latch file: write side
+ */
+void LittleMyMaid::WriteOpeningLatch(){
+	if(!opening_watched){
+		return;
+	}
+	uString path=Cfg::Path::save;
+	if(path.length()){
+		path+="/";
+	}
+	path+="LMMaid.opening";
+	FILE *wf=fopen(path.c_str(),"wb");
+	if(wf){
+		fputs("1\n",wf);
+		fclose(wf);
+	}
+	else{
+		LogError("LMM: cannot write opening latch %s (errno %d)",
+			path.c_str(),errno);
+	}
+}
+
+/*! \brief entering S_002 = the opening ended
+ *
+ *  Every S_001 route funnels into S_002 (watched fully via the tail
+ *  jump at 0x426, skipped via the prompt route 0x420), and in-game
+ *  quickloads land past it as well - so script entry alone is the
+ *  most robust "opening done" signal, independent of whether the
+ *  S_002@0x3b calc record itself executed.
+ */
+void LittleMyMaid::OnScriptLoaded(uString Script){
+	if(Script=="S_002" && !opening_watched){
+		opening_watched=true;
+		WriteOpeningLatch();
+	}
+}
+
+/*! \brief S_002@0x3b writes var[0x7D0]=1 - mirror the latch
+ *
+ *  Covers save/load round-trips that restore the whole var block
+ *  without passing through OnScriptLoaded.
+ */
+void LittleMyMaid::OnPersistentVarWrite(Uint16 Reg,Uint16 Value){
+	if(Reg==0x7D0){
+		opening_watched=(Value!=0);
+		WriteOpeningLatch();
+	}
+}
+
+/*! \brief force the latch before the title chain runs
+ *
+ *  VD_TITLE fires from the ctor and from the in-game menu's
+ *  "to the title"; both must see the latch, so var 0x7D0 is set
+ *  from the engine-side flag (RAM this session, file across
+ *  launches) before START.SCR loads. The S_001 first record then
+ *  shows the skip prompt instead of autoplaying.
+ */
+void LittleMyMaid::OnTitleRestore(){
+	SetVar(0x7D0,opening_watched?1:0);
 }
 
 /*! LMM choice layout (byte-verified scripts + PC reference screenshot)

@@ -56,10 +56,27 @@ EngineWill::EngineWill(int Width,int Height) : EngineVN(Width,Height){
 	table_data=0;
 	table_mouseindex=0;
 	anim_data=0;
+	sprite_anim=0;
+	sprite_showing=-1;
+	voice_armed=false;	// LMM lip-sync watchdog: no voice clip playing yet
 	script=0;
 	choicecount=0;
 	ticks_value=0;
 	ticks_stamp=SDL_GetTicks();
+	wait_deadline=0;
+	soundwait_channel=-1;
+	bg_layer_enabled=true;
+	transit_mask=0;
+	transit_maskcount=0;
+	armed_channel[0]=-1;		// no clip loaded on the sound channels yet
+	armed_channel[1]=-1;
+	splash_channel=-1;		// splash hold: no splash SE parked yet
+	blink_slot=-1;			// menu button blink player idle
+	blink_pc=0;
+	blink_next_tick=0;
+	blink_last_index=0xFFFFFFFF;
+	blink_start=0;
+	musicloop=-1;			// OP21 rep byte: loop by default
 	state=WILLSTATE_NORMAL;
 	script_v2=false;	// YumeMiru-era grammar; CriticalPoint enables the shorter CP blocks
 	say_idword=false;	// OP42 SAY: LMM-era [u32?][name] 0x20 [text] grammar; CP overrides
@@ -82,8 +99,18 @@ EngineWill::EngineWill(int Width,int Height) : EngineVN(Width,Height){
 	AddWidget(textview,VL_TEXTVIEW);
 	AddWidget(selection,VL_CHOICES);
 
-	// Prelod 3000 signed shorts. (For Yume only?)
-	//vars.SetSint16(3000,0);
+	// PC-exact variable block: the interpreter's word_698770 spans
+	// 2000 words of .data (the OP03 flush memsets only 0xFA0 bytes
+	// = words 0..1999, so word 0x7D0 = index 2000 lives PAST the
+	// flush - LMM's "opening already watched" latch). A DVector only
+	// grows on write, so without this preload a fresh launch reads
+	// GetSint16(0x7D0) from unallocated heap (garbage -> the S_001
+	// skip-prompt vs autoplay decision was random per launch).
+	// Preallocate the whole block zeroed, exactly like the zeroed
+	// .data section the PC process starts with.
+	for(Uint32 i=0;i<=0x7D0;i++){
+		vars.SetSint16(i,0);
+	}
 }
 
 EngineWill::~EngineWill(){
@@ -100,8 +127,18 @@ EngineWill::~EngineWill(){
 		}
 		delete anim_data;
 	}
+	if(sprite_anim){
+		// LMM sprite ANM player is freed through StopSpriteAnimation
+		StopSpriteAnimation();
+	}
 	if(effect){
 		SDL_FreeSurface(effect);
+	}
+	if(transit_mask){
+		for(int i=0;transit_mask[i];i++){
+			SDL_FreeSurface(transit_mask[i]);
+		}
+		delete [] transit_mask;
 	}
     if(prev_backgroudSurface){
 		SDL_FreeSurface(prev_backgroudSurface);
@@ -118,6 +155,9 @@ EngineWill::~EngineWill(){
     if(prev_aniSurface){
 		SDL_FreeSurface(prev_aniSurface);
 	}
+
+	// LMM sprite ANM player
+	StopSpriteAnimation();
 
 
 	for(int i=0;i<3;i++)
@@ -207,6 +247,24 @@ bool EngineWill::GetImagePosition(uString Name,Uint8 Index,SDL_Rect *Rect){
 	return retval;
 }
 
+/*! \brief Reads a script variable
+ *  \param Address Variable index (word_698770 in the PC original)
+ *
+ *  The scripts calculate every gameplay value through OP03 set_var;
+ *  game modules read them back for engine-side presentation. LMM keeps
+ *  its four affection gauges in 0x07C6..0x07CF (max caps and scores,
+ *  initialised to 100 in S_001 of the Russian release).
+ */
+Sint16 EngineWill::GetVar(Uint16 Address){
+	return vars.GetSint16(Address);
+}
+
+/*! \brief Writes a script variable (LMM latch emulation)
+ */
+void EngineWill::SetVar(Uint16 Address,Sint16 Value){
+	vars.SetSint16(Address,Value);
+}
+
 /*! \brief Loads and parses a Will ANM file
  *  \param Name Name of animation file
  *
@@ -225,6 +283,7 @@ WILLANIMATION *EngineWill::LoadAnimation(uString Name){
 			retval=new WILLANIMATION();
 			retval->name=(char*)buffer;
 			retval->frames=EngineVN::LoadAnimation(retval->name);
+			retval->masked=false;
 			if(retval->frames){
 				// The animation table is a fixed size structure;
 				// refuse to read past the buffer if the file is short
@@ -239,9 +298,48 @@ WILLANIMATION *EngineWill::LoadAnimation(uString Name){
 				else{
 					LogError("Animation table too small: %s (%d bytes)",Name.c_str(),size);
 				}
-				for(int i=0;i<100;i++){
-					retval->visible[i]=true;
+			for(int i=0;i<100;i++){
+				retval->visible[i]=true;
+			}
+			// ANM playback state: decode the 100x804 slot grid the PC
+			// loader reads (anm_load 0x40BB50). Per slot: u32 loop flag
+			// then 100 interleaved (frame u32, hold_ms u32) pairs; the
+			// frame column terminates at 0xFFFFFFFF. The legacy flat
+			// opcode-stream reading misparsed this file format.
+			// BOUNDS: the grid needs 9+804*100 bytes; short menu .ANMs
+			// (device crash: menuan, 8329 bytes) used to be read to
+			// slot 100 anyway and walked off the stack buffer. Read
+			// only whole slots that fit, and stop each pair walk at
+			// the end of the region.
+			int full_slots=(size-9)/804;
+			if(full_slots>100){
+				full_slots=100;
+			}
+			for(int s=0;s<full_slots;s++){
+				const unsigned char *slot=buffer+9+(804*s);
+				retval->anim_loop[s]=GETDWORD(slot);
+				int n=0;
+				for(int k=0;k<100;k++){
+					Uint32 f=GETDWORD(slot+4+(8*k));
+					if(f==0xFFFFFFFF){
+						break;
+					}
+					retval->anim_frames[s][k]=f;
+					retval->anim_times[s][k]=GETDWORD(slot+8+(8*k));
+					n++;
 				}
+				retval->anim_count[s]=n;
+			}
+			if(full_slots<100){
+				LogVerbose("Animation slot grid truncated: %s (%d bytes, %d slots)",
+						Name.c_str(),size,full_slots);
+			}
+			retval->active_slot=-1;
+			retval->pc=0;
+			retval->track_start=0;
+			retval->next_tick=0;
+			retval->playing=0;
+			retval->last_index=0;
 			}
 			else{
 				LogError("Failed to load animation frames: %s",buffer);
@@ -357,6 +455,28 @@ SDL_Surface *EngineWill::LoadMaskedImage(uString Name){
 SDL_Surface **EngineWill::LoadMaskedAnimation(uString Name){
 	SDL_Surface **mask=EngineVN::LoadAnimation(Name,"msk");
 	SDL_Surface **image=EngineVN::LoadAnimation(Name,"wip");
+	// Masked pairs only exist for the heroines and the dialog chrome
+	// (winbase0); menu/table animations such as MAINMENU's mainan carry
+	// no .MSK companion and EngineVN::LoadAnimation hands back a null
+	// pointer for those. The merge loop below used to dereference
+	// mask[0] right away - a guaranteed SIGSEGV on the MAINMENU pass
+	// through OP43. Report "no masked pair" to the caller instead and
+	// let it take the legacy unmasked path.
+	if(!mask || !image){
+		if(mask){
+			for(int i=0;mask[i];i++){
+				SDL_FreeSurface(mask[i]);
+			}
+			delete [] mask;
+		}
+		if(image){
+			for(int i=0;image[i];i++){
+				SDL_FreeSurface(image[i]);
+			}
+			delete [] image;
+		}
+		return 0;
+	}
 	for(int i=0;mask[i] && image[i];i++){
 		// Copy mask
 		int w=EDL_MIN(mask[i]->w,image[i]->w);
@@ -430,6 +550,9 @@ bool EngineWill::LoadWillScript(uString Script){
 				script=tmp;
 				retval=true;
 
+				// Game hook (LMM latches "opening watched" here)
+				OnScriptLoaded(Script);
+
 				// Force new start
 				textview->ClearText();
 				state=WILLSTATE_NORMAL;
@@ -449,6 +572,21 @@ bool EngineWill::EventBackgroundMouseMove(int X,int Y){
 					(s->pixels)+(Y*s->pitch)+
 					(X*s->format->BytesPerPixel);
 				if(pixels[0]!=table_mouseindex){
+					// hover sound: the PC menu pass (MAINMENU
+					// 0x150-0x166, CHARSEL 0x15B-0x166, the LMM twins
+					// 0x1A1-0x1B7) restarts the armed select clip
+					// when the cursor enters a NEW zone - never when
+					// it leaves one (the kind==0 branch skips the
+					// replay). The port's OP51 does not wake on
+					// moves, so sound it engine-side; the highlight
+					// blit below is the visual half of that same
+					// pass
+					if(pixels[0] && armed_channel[0]==0 &&
+							armed_sound[0].length()){
+						PlaySound(armed_sound[0],0,0);
+						LogVerbose("Menu hover: %s@0",
+								armed_sound[0].c_str());
+					}
 					// Get image position and blit it
 					table_mouseindex=pixels[0];
 					SDL_Rect r;
@@ -483,6 +621,11 @@ bool EngineWill::EventBackgroundMouseLeftDown(int X,int Y){
 					// Set click vars
 					vars.SetUint16(table_varclick,1);
 					vars.SetUint16(table_varkind,pixels[0]);
+					// no handler sound here. The PC press
+					// effect is the script's own click-pass record
+					// ("26 01 01 00 00" - restart the armed
+					// click@ch1 and stall until it ran out), which
+					// the VM executes right after this resume
 					state=WILLSTATE_NORMAL;
 					retval=true;
 					LogTest("Will GUI click: zone %d at %d,%d",pixels[0],X,Y);
@@ -542,6 +685,8 @@ bool EngineWill::EventLoad(int Index){
 		}
 		load->LoadVector("variables",&vars);
 		load->LoadString("musicname",&musicname);
+		musicloop=-1;
+		load->LoadUint32("musicloop",(Uint32*)&musicloop);
 		state=WILLSTATE_NORMAL;
 
 		// Load graphics
@@ -553,7 +698,7 @@ bool EngineWill::EventLoad(int Index){
 
 		// Restart the track the saved scene was playing
 		if(musicname.length()){
-			PlayMusic(musicname);
+			PlayMusic(musicname,musicloop);
 		}
 
 		// Close dialog
@@ -585,6 +730,7 @@ bool EngineWill::EventSave(int Index){
 	save->SaveString("savedate",datetime);
 	save->SaveString("savemsg",GetSavename());
 	save->SaveString("musicname",musicname);
+	save->SaveUint32("musicloop",(Uint32)musicloop);
 
 	// Store graphics
 	SDL_Surface *screen=EDL_CreateSurface(NativeWidth(),NativeHeight());
@@ -624,6 +770,9 @@ void EngineWill::EventGameDialog(VN_DIALOGS Dialog){
 		textview->SetVisible(false);
 		selection->SetVisible(false);
 		OnSelectClosed();
+		// Game hook (LMM forces the 0x7D0 "opening watched"
+		// latch here, before the boot chain reloads the scripts)
+		OnTitleRestore();
 		LoadWillScript("start");
 	}
 	else{
@@ -631,7 +780,27 @@ void EngineWill::EventGameDialog(VN_DIALOGS Dialog){
 	}
 }
 
+/*! \brief Default script-load hook (no-op; see will.h)
+ */
+void EngineWill::OnScriptLoaded(uString Script){
+}
+
+/*! \brief Default persistent-var hook (no-op; see will.h)
+ */
+void EngineWill::OnPersistentVarWrite(Uint16 Reg,Uint16 Value){
+}
+
+/*! \brief Default title-restore hook (no-op; see will.h)
+ */
+void EngineWill::OnTitleRestore(){
+}
+
 bool EngineWill::EventGameTick(){
+	// LMM sprite ANM: advance the mouth/eye track on wall clock before
+	// the state machine looks at anything else; the voice watchdog
+	// (channel went quiet -> kill-at-terminator) runs alongside
+	TickVoiceAnimation();
+	TickSpriteAnimation();
 	if(state==WILLSTATE_WAITCLICK){
 		bool skip=keyok || keyctrl() || GetSkipmode();
 		if(skip && textview->GetRemainingText()){
@@ -642,7 +811,90 @@ bool EngineWill::EventGameTick(){
 			StopSound(VA_VOICES);
 			state=WILLSTATE_NORMAL;
 			textview->ClearText();
+			// the PC message pump hides the text window on
+			// click-advance (dword_45FCA0=0 in the 45FC98 path;
+			// Critical Point keeps the exact Maid semantics) -
+			// the next OP41/OP42 shows it again. Without this the
+			// chrome stayed visible through the S_002 title card
+			// (user report: textbox over the CRITICAL POINT
+			// заставка). LMM choices stay unaffected: OP02 hides
+			// the window itself before the buttons show.
+			textview->SetVisible(false);
 			keyok=false;
+		}
+	}
+	else if(state==WILLSTATE_WAITTIME){
+		// Two wait sources share this state (PC): the OP0B/OP05
+		// timer deadline and the OP25 sound wait. A parked channel
+		// takes precedence - the PC dispatcher re-enters its idle
+		// pass on dword_69AEE8[7*ch] until the clip goes quiet, and
+		// only then falls back to the script stream.
+		// an armed skip (dword_45FC8C on the PC) also breaks a
+		// parked sound wait - the skip key handler mutes the channel
+		// (sub_4212E0(3,0,0,0)) and the wait flag dies with it
+		if(soundwait_channel!=-1){
+			if(GetSkipmode() || keyctrl()){
+				StopSound(soundwait_channel);
+				soundwait_channel=-1;
+				state=WILLSTATE_NORMAL;
+			}
+			else if(!IsSoundPlaying(soundwait_channel)){
+				soundwait_channel=-1;
+				state=WILLSTATE_NORMAL;
+			}
+		}
+		// OP05 timer wait: block until the OP0B deadline passes,
+		// then drop the timer so the next OP0C poll reads expired
+		else if(SDL_TICKS_PASSED(SDL_GetTicks(),wait_deadline)){
+			ticks_value=0;
+			state=WILLSTATE_NORMAL;
+		}
+	}
+
+	// menu button blink (OP45 fire byte): walk the slot program
+	// on wall clock exactly like the sprite player - at most one
+	// step per tick, cumulative hold times - and recompose the
+	// button frame each time the step changes. A non-looping
+	// program releases the VM wait when it runs out; a looping one
+	// only stops when the zone branch's OP4F retires the menu.
+	if(blink_slot!=-1 && anim_data){
+		Uint32 now=SDL_GetTicks();
+		int slot=blink_slot;
+		int count=anim_data->anim_count[slot];
+		if(SDL_TICKS_PASSED(now,blink_next_tick)){
+			blink_pc++;
+			if(blink_pc>=count){
+				if(anim_data->anim_loop[slot]){
+					// Looping program: restart the walk (the PC
+					// ticker rewinds the clock at the terminator)
+					blink_pc=0;
+					blink_start=now;
+					blink_next_tick=now+anim_data->anim_times[slot][0];
+				}
+				else{
+					// One-shot program finished: the pressed-frame
+					// flash is done, release the VM (PC v11 drop)
+					LogVerbose("Menu blink: slot %d finished",slot);
+					blink_slot=-1;
+					if(state==WILLSTATE_WAITTIME && soundwait_channel==-1){
+						state=WILLSTATE_NORMAL;
+					}
+				}
+			}
+			else{
+				blink_next_tick=now+anim_data->anim_times[slot][blink_pc];
+			}
+		}
+		if(blink_slot!=-1){
+			Uint32 frame=anim_data->anim_frames[slot][blink_pc];
+			if(frame!=blink_last_index && frame!=0xFFFFFFFF &&
+					frame<100 && anim_data->frames[frame]){
+				SDL_Rect r;
+				if(GetImagePosition(anim_data->name,(Uint8)frame,&r)){
+					display->Blit(anim_data->frames[frame],0,&r);
+				}
+				blink_last_index=frame;
+			}
 		}
 	}
 	return !(state==WILLSTATE_NORMAL && !textview->GetRemainingText());
@@ -672,6 +924,8 @@ bool EngineWill::EventGameProcess(){
 		else if(opcode==0x23)		retval=OP23();
 		else if(opcode==0x25)		retval=OP25();
 		else if(opcode==0x26)		retval=OP26();
+		else if(opcode==0x27 && script_v2)	retval=OP27();
+		else if(opcode==0x28)		retval=script_v2?OP28():OPXX(3);
 		else if(opcode==0x52)		retval=OP52();
 
 		// Display codes
@@ -712,11 +966,10 @@ bool EngineWill::EventGameProcess(){
         ///
         else if(opcode==0x70)		retval=OP70();
 		// Trap unknown codes
-		else if(opcode==0x28)		retval=OPXX(script_v2?2:3);
-		else if(opcode==0x29)		retval=OPXX(script_v2?2:4);
+		else if(opcode==0x29)		retval=OP29();
 		else if(opcode==0x30)		retval=OPXX(4);
 		else if(opcode==0x4E)		retval=OPXX(4);
-		else if(opcode==0x55)		retval=OPXX(1);
+		else if(opcode==0x55)		retval=OP55();
 		else if(opcode==0x62)		retval=OPXX(1);
 		else if(opcode==0x76)		retval=OPXX(9);
 		else if(opcode==0x85)		retval=OPXX(2);
@@ -726,7 +979,6 @@ bool EngineWill::EventGameProcess(){
 		else if(opcode==0x8A)		retval=OPXX(script_v2?2:1);
 		else if(opcode==0x8C)		retval=OPXX(3);
 		else if(opcode==0x16 && script_v2)	retval=OPXX(4);
-		else if(opcode==0x27 && script_v2)	retval=OPXX(2);
 		else if(opcode==0x9E && script_v2)	retval=OPXX(4);
 		else if((opcode==0x0D||opcode==0x11||opcode==0x12)&&script_v2)
 						retval=OPXXName(1);
@@ -736,7 +988,8 @@ bool EngineWill::EventGameProcess(){
 		else if(opcode==0xBE)		retval=OPXX(1);
 		else if(opcode==0xE5)		retval=OPXX(1);
 		else{
-			LogError("Invalid opcode: 0x%02X",opcode);
+			LogError("Invalid opcode: 0x%02X (script %s @ 0x%X)",
+					opcode,script->name.c_str(),script->index);
 		}
 	}
 	return retval;
@@ -856,7 +1109,7 @@ bool EngineWill::OP02(){
 			text.erase(0,1);
 		}
 		while(text.length() && text[text.length()-1]==' '){
-			text.erase(text.length()-1);
+			text.erase(text.length()-1,1);
 		}
 		if(choicecount<WILL_MAX_CHOICES){
 			choiceroutes[choicecount++]=script->index;
@@ -882,6 +1135,19 @@ bool EngineWill::OP02(){
 	// Populate the selection widget
 	selection->Clear();
 	if(choicecount){
+		// The prompt text ("Хотите пропустить открытие?") is an OP41
+		// record right before the choice block. On the PC the click that
+		// leaves the message clears the text layer (frame_fn skips the
+		// glyph pass once dword_45FC98 drops) while the dialog window
+		// itself stays: opcode_dispatch case 0x02 never touches the
+		// window state and the LMM choice rows + SELECT caption are
+		// printed straight onto the translucent window (PC reference
+		// screenshot, LayoutTextSelection). So only the text goes - the
+		// window keeps its chrome, whatever route led into the choice.
+		// (Hiding the whole textview here, as an earlier fix did, left
+		// story choices floating on the bare scene without the window.)
+		textview->ClearText();
+		textview->SetVisible(true);
 		SDL_Surface *normal=LoadMaskedImage("selwnd0");
 		SDL_Surface *hover=LoadMaskedImage("selwnd1");
 		if(normal && hover){
@@ -978,6 +1244,9 @@ bool EngineWill::OP03(){
 			default:	LogError("Unknown CALC operator: %d",op);	break;
 		}
 		vars.SetSint16(leftreg,result);
+		// Game hook (LMM mirrors the 0x7D0 "opening watched"
+		// latch to its engine-side flag + raw file)
+		OnPersistentVarWrite(leftreg,result);
 	}
 	else{
 		// Flush temporary flags
@@ -988,21 +1257,51 @@ bool EngineWill::OP03(){
 	return false;
 }
 
-/*! Quit application
+/*! \brief Stall until the pending transit completes (OP04)
+ *
+ *  PC (opcode_dispatch case 4, byte-verified on MAINMENU 0x1a0):
+ *  a 1-byte record - the opcode alone. The PC handler never
+ *  advances dword_45F94C: it returns "busy" and re-enters the same
+ *  opcode every frame until the menu zone click handler rewrites
+ *  the pointer (vm_op_table case 3, Block+offset from the zone
+ *  table). With no zone table pending, the record posts WM_CLOSE.
+ *
+ *  MAINMENU's boot IF fail-jump lands at 0x1a1 - the byte right
+ *  AFTER the 04 - which is the poll loop's IF opcode; the
+ *  byte-walk only stays in sync through MAINMENU (92 records) with
+ *  the stall as a single byte. The port's zone routing rides the
+ *  OP51 clickvars and never reaches this record, so consume
+ *  nothing and continue.
  */
 bool EngineWill::OP04(){
-	Stop();
-	EventGameShutdown();
-	return true;
+	return false;
 }
 
-/*! Wait until timer reaces NULL
+/*! \brief Wait for the OP0B timer (OP05)
+ *
+ *  PC (opcode_dispatch case 5, byte-verified on BRAND 0x18):
+ *  a 2-byte TOTAL record "05 [u8 pad]" - 1 operand byte after the
+ *  opcode. When a timer is armed (dword_658140/658144, set by OP0B)
+ *  the VM blocks on this record until the deadline passes; without
+ *  an armed timer it falls straight through (LABEL_345). Scripts
+ *  always pair it: "0b [ticks*100ms]" + "05 00".
+ *
+ *  The first port consumed 2 operand bytes (3 total). In BRAND that
+ *  swallowed the NEXT record's opcode: "0b 0a 00" (arm) + "05 00"
+ *  (wait) walked as arm(4B)->phantom opcode 00->wait(3B), so the
+ *  800ms/500ms pauses never executed and the splash flashed through
+ *  in ~2 seconds while its music played to the end (user report:
+ *  "the splash ends early but the music keeps going"). The same
+ *  collapse hit every S_001 opening beat.
  */
 bool EngineWill::OP05(){
-	Uint8 skippable=GETBYTE(script->buffer+script->index+0);
-	script->index++;
-LogTest("OP05:WAIT:%d",skippable);
-	return true;
+	script->index+=1;
+	if(ticks_value){
+		wait_deadline=ticks_stamp+ticks_value;
+		state=WILLSTATE_WAITTIME;
+		return true;
+	}
+	return false;
 }
 
 /*! Unconditional jump (Absolute)
@@ -1014,13 +1313,30 @@ bool EngineWill::OP06(){
 	return false;
 }
 
-/*! Sets the timer (In tick at 25 fps)
+/*! \brief Arm the OP0C/OP05 timer (OP0B)
+ *
+ *  PC (opcode_dispatch case 0x0B, byte-verified on BRAND 0x15):
+ *  a 3-byte TOTAL record "0b [u8 ticks][u8 pad]" - the dispatcher
+ *  already consumed the opcode, so 2 operand bytes remain
+ *  (script_v2; the YumeMiru-era grammar carries none).
+ *  dword_658140=1, deadline = timeGetTime() + 100*ticks. OP05
+ *  then blocks on it and OP0C reads the result into a script
+ *  variable. BRAND arms 10 ticks (1000ms) after the ring, 8/5/5
+ *  (800/500/500ms) between the splash beats; S_001's opening arms
+ *  7/10 ticks per beat; MAINMENU arms nothing (its bare OP05s
+ *  fall through harmlessly).
+ *
+ *  The first port consumed 3 operand bytes (4 total) - one too many,
+ *  which ate the FOLLOWING OP05's opcode byte. The wait then never
+ *  ran (its pad surfaced as an unknown opcode) and every armed
+ *  pause collapsed to zero (user report: "splash ends early").
  */
 bool EngineWill::OP0B(){
-	Uint16 ticks=GETWORD(script->buffer+script->index+0);
-	script->index+=script_v2?4:2;
-	//ticks_value=ticks*((1/25)*1000);
-	ticks_value=ticks;
+	// v2 (CP/LMM): [u8 ticks][u8 pad]; YumeMiru-era: [u16 ticks].
+	// Both advance exactly 2 operand bytes after the opcode.
+	Uint8 ticks=GETBYTE(script->buffer+script->index+0);
+	script->index+=2;
+	ticks_value=ticks*100;
 	ticks_stamp=SDL_GetTicks();
 	return false;
 }
@@ -1089,6 +1405,35 @@ bool EngineWill::OP09(){
 bool EngineWill::OP0A(){
 	LogVerbose("Returning");
 	//Uint8 param=GETBYTE(script->buffer+script->index+0);
+	// splash hold: BRAND's scripted beats (8.5s) end before the
+	// splash jingle (SE_106, 10.4s) does. The PC original holds the
+	// splash until the music runs to the end and only then lets the
+	// boot chain proceed into MAINMENU (user-verified reference:
+	// the menu never cuts the jingle). Park the VM on the splash
+	// channel here - the record re-enters every idle pass until the
+	// clip goes quiet, then the pop happens. The splash channel was
+	// remembered by the BRAND OP25 that started the clip.
+	if(splash_channel!=-1 && script && script->name=="BRAND"){
+		if(IsSoundPlaying(splash_channel)){
+			// Park the VM on the clip. REWIND the index onto this
+			// opcode: the dispatcher already consumed the 0x0A byte,
+			// and the record is 2 bytes ("0a 00") - without the rewind
+			// the post-wait resume would read the 0x00 OPERAND as an
+			// opcode ("Invalid opcode: 0x00"), run off the end of
+			// BRAND and idle forever. Re-entry lands here again and
+			// the second pass pops the script.
+			script->index--;
+			soundwait_channel=splash_channel;
+			state=WILLSTATE_WAITTIME;
+			LogTest("OP0A: splash hold: channel %d still playing",
+					splash_channel);
+			return true;
+		}
+		// Jingle over: retire the hold and fall through to the pop
+		LogVerbose("Splash jingle finished; leaving BRAND");
+		splash_channel=-1;
+		soundwait_channel=-1;
+	}
 	if(script->buffer){
 		delete [] script->buffer;
 	}
@@ -1098,19 +1443,45 @@ bool EngineWill::OP0A(){
 	return false;
 }
 
-/*! Play musac
+/*! \brief Play music (OP21)
+ *
+ *  PC (opcode_dispatch case 0x21 + the stream ticker
+ *  0x41F230): the record is "21 <u8 rep> <name\\0>" (v2; the v1
+ *  grammar pads a u16 fadein after the rep byte). The rep byte is
+ *  the LOOP flag of the DirectSound streamer - sub_420340 stores it
+ *  in dword_73A788 and the fill ticker only rewinds the stream to
+ *  its PCM start at EOF when the flag is set; rep=0 plays the clip
+ *  ONCE and lets the buffer run into silence. LMM's credits theme
+ *  is "21 00 BGM_001" (one-shot, 13.73s inside S_001's 14s TIMER
+ *  140 pause), every menu/scene track (MAINMENU/S_002 BGM_002,
+ *  S_006 BGM_004, the BGMMODE gallery) carries rep=1. The port
+ *  hardwired looping, so the credits theme restarted and the repeat
+ *  got cut mid-way by S_002's own OP21 (user report: the music at
+ *  the end of the opening repeats, then the repeat breaks off).
+ *  The PC also no-ops the whole record while the requested track is
+ *  the one already playing (the _stricmp(byte_46050C, name) gate):
+ *  a re-request continues seamlessly instead of restarting. OP22
+ *  clears musicname, so the bookkeeping matches the PC's
+ *  dword_460508 playing flag; a failed play leaves musicname empty
+ *  so a retry is possible (PC: 460508=0 after a failed open).
  */
 bool EngineWill::OP21(){
-	//Uint8 repeats=GETBYTE(script->buffer+script->index+0);
-	//Uint16 fadein=GETWORD(script->buffer+script->index+1);
+	Uint8 repeats=GETBYTE(script->buffer+script->index+0);
 	script->index+=script_v2?1:3;
 	aString text;
 	while(script->buffer[script->index]){
 		text+=script->buffer[script->index++];
 	}
 	script->index++;
-	musicname=text;
-	PlayMusic(text);
+	if(musicname==text){
+		// Same track already current - the PC keeps it running
+		return false;
+	}
+	// rep!=0 loops forever (the PC rewinds at EOF); rep=0 plays once
+	musicloop=(repeats!=0)?-1:0;
+	if(PlayMusic(text,musicloop)){
+		musicname=text;
+	}
 	return false;
 }
 
@@ -1125,17 +1496,74 @@ bool EngineWill::OP22(){
 }
 
 /*! Play voice
+ *
+ *  PC ground truth (verified against the full RU script corpus): the
+ *  voice record carries a (layer,slot) track address - always (1,1) in
+ *  LMM - and the engine restarts THAT track's clock. Slot 1 is empty
+ *  in every LMM .ANM (count=0), so the restarted track returns -1 from
+ *  the evaluator on its first tick and dies instantly: the voice-side
+ *  restart has NO visual effect on the PC original. The mouth track
+ *  (started by OP45 on slot 0) free-runs for the whole scene - its
+ *  2700ms closed hold just reads as "not talking" between flutters.
+ *  The earlier port-side RestartMouthTrack() call here reset the mouth
+ *  phase on every line, which made the cycle look hyperactive and never
+ *  settle - removed to match the PC exactly.
+ */
+/*! Play voice
+ *
+ *  PC ground truth (dispatcher case 0x23, IDA pseudocode): the voice
+ *  record is "23 <flags u8> <layer i16> <slot i16> <name\\0>" (CP-era
+ *  layout: 5 bytes of operands before the name). The operands address
+ *  the .ANM slot of the char_data sprite on that layer:
+ *    (layer,slot)!=(-1,*)  ->  activate the track fresh (active=1,
+ *                              kill=0, clock=now) and remember it as
+ *                              THE voice track (45F950/45F954/45F95C)
+ *  The voice file plays on the dedicated VOICE.ARC channel; when that
+ *  channel goes quiet, the dispatcher watchdog kills the remembered
+ *  track at its next terminator pass.
+ *
+ *  Corpus census (dump_voice_ops, 1891 RU scripts): VOICE operands are
+ *  always (1,1) x2034, (2,1) x158 (second heroine), (-1,x) x33 (arm
+ *  nothing), all with flags=0 (literal). Slot 1 semantics per outfit:
+ *  MARI_B/D + AYA_B/D eye-blink programs (frames 4-6), MAYU_A/D the
+ *  ONLY mouth program (frames 1-3, slot 0 empty) - the real lip-sync:
+ *  Mayu's mouth moves ONLY while her voice clip plays.
+ *
+ *  The old port funnelled the clip to the channel named by the FIRST
+ *  operand byte - the flags byte, always 0 (VA_SYSTEM), so the
+ *  voice-stop path never addressed the channel the clip played on.
  */
 bool EngineWill::OP23(){
-	Uint8 channel=GETBYTE(script->buffer+script->index+0);
-	//Uint8 male=GETBYTE(script->buffer+script->index+4);
+	// CP-era record: [flags u8][layer i16][slot i16] then the name
+	Uint8 flags=GETBYTE(script->buffer+script->index+0);
+	Sint16 layer=(Sint16)GETWORD(script->buffer+script->index+1);
+	Sint16 slot=(Sint16)GETWORD(script->buffer+script->index+3);
 	script->index+=script_v2?5:7;
 	aString text;
 	while(script->buffer[script->index]){
 		text+=script->buffer[script->index++];
 	}
 	script->index++;
-	PlayVoice(text,channel);
+	// Play the clip on the dedicated voice channel. PC ground truth:
+	// the audio side goes through the VOICE.ARC player (channel 3
+	// probe sub_41F1C0); the port funnels every OP23 clip through
+	// VA_VOICES so the watchdog can watch exactly this channel
+	if(PlayVoice(text,VA_VOICES)){
+		// Remember "a voice clip is playing" only when audio really
+		// started (PC 45F958=1 after a successful VOICE.ARC open) so
+		// silent runs (no Voice.arc mounted) never freeze mid-gesture
+		voice_armed=true;
+		// Arm the voice-side ANM track unless the record says "none"
+		if(layer!=-1){
+			StartVoiceAnimation(layer,slot);
+		}
+	}
+	else{
+		// No audio: nothing can end, so the watchdog must not fire.
+		// PC parity: a failed VOICE.ARC lookup plays through the
+		// fallback path and never sets the voice flags
+		voice_armed=false;
+	}
 	return false;
 }
 
@@ -1143,26 +1571,220 @@ bool EngineWill::OP23(){
  */
 bool EngineWill::OP25(){
 	Uint8 channel=GETBYTE(script->buffer+script->index+0);
-	Uint8 repeat=GETBYTE(script->buffer+script->index+1);
-	//Uint8 start=GETBYTE(script->buffer+script->index+3);
-	//Uint16 fadein=GETWORD(script->buffer+script->index+4);
-	//Uint16 volume=GETWORD(script->buffer+script->index+6);
+	Uint8 gate=GETBYTE(script->buffer+script->index+1);
+	Uint8 wait=GETBYTE(script->buffer+script->index+2);
+	Uint8 fadedir=GETBYTE(script->buffer+script->index+3);
 	script->index+=script_v2?4:8;
 	aString text;
 	while(script->buffer[script->index]){
 		text+=script->buffer[script->index++];
 	}
 	script->index++;
-	PlaySound(text,channel,repeat);
+	// PC ground truth (Critical.exe case 0x25 @0x404bf7): the record
+	// hard-stops the channel, stores the clip name and the "loaded"
+	// flag, then loads the buffer. During an active skip
+	// (dword_45FC8C: the skip key/click message; dword_45FC90: a
+	// lip-sync voice track is live) a GATED record (gate=1) never
+	// even loads - the whole record is a no-op while skipping, so
+	// the VM does not stall on the wait byte either. An ungated
+	// record (gate=0) still loads (silently - see below).
+	bool skipactive=GetSkipmode() || keyctrl();
+	if(skipactive && gate){
+		return false;
+	}
+	// PC ground truth (Critical.exe case 0x25 @0x404d42): a cleared
+	// gate byte means LOAD ONLY - the buffer takes the channel but
+	// the record never sounds; the clip waits for an OP26 restart
+	// (the menu select/click pairs of both games, BRAND's splash
+	// jingle). Remember it as the channel's load: OP26 and the
+	// menu hover handler restart it by name, OP28 releases it.
+	if(!gate){
+		StopSound(channel);
+		int slot=(channel==0)?0:1;
+		armed_sound[slot]=text;
+		armed_channel[slot]=channel;
+		// splash hold: BRAND's OP25 arms the jingle here and
+		// its own "26 00 00 00 00" starts it - remember the channel
+		// so the OP0A return can hold the VM until the clip ran out
+		if(splash_channel==-1 && script && script->name=="BRAND"){
+			splash_channel=channel;
+			LogVerbose("Splash SE parked on channel %d",channel);
+		}
+		LogVerbose("OP25: load only, %s@%d armed",text.c_str(),channel);
+		return false;
+	}
+	// Play the clip. PC ground truth (Critical.exe case 0x25 @
+	// 0x404cf8 + the channel worker sub_419270): the 4th operand
+	// byte is the LOOP flag, not a fade direction - the worker maps
+	// it onto IDirectSoundBuffer::Play(0,0,1) = DSBPLAY_LOOPING
+	// when the byte is non-zero (the ramp sign fed to the worker is
+	// -1 exactly for looped clips), and plain Play(0,0,0) otherwise.
+	// CP S_001 0x72 "25 00 01 00 01 SE_03" is the looping engine/
+	// alarm bed under the whole dogfight; the OP27/OP28 records at
+	// 0x376/0x379 stop it when the scene ends. The historic port
+	// read the byte as "fade-out direction" and muted the channel
+	// to zero right after the start - the clip played silent
+	// (user report: the SFX on "Сильно задело?" is gone).
+	int loops=(gate&&fadedir)?-1:0;
+	if(PlaySound(text,channel,loops)){
+		// The clip is the channel's load now - a later OP26
+		// restarts it (the PC active flag is set for every load,
+		// played or not)
+		int slot=(channel==0)?0:1;
+		armed_sound[slot]=text;
+		armed_channel[slot]=channel;
+		if(wait){
+			// PC stalls the VM on dword_69AEE8[7*ch]: the dispatcher
+			// re-enters every idle pass until the clip goes quiet.
+			// Park in a wait state and poll the channel from
+			// EventGameTick
+			soundwait_channel=channel;
+			state=WILLSTATE_WAITTIME;
+			return true;
+		}
+	}
 	return false;
 }
 
-/*! Stop sound
+/*! \brief Restart a loaded sound channel (OP26)
+ *
+ *  PC ground truth (Critical.exe case 0x26 @0x404ded): the record
+ *  only acts on a channel carrying a load (the active flag - set
+ *  by every OP25, including the load-only gate=0 records); it
+ *  stores the wait byte as the channel's wait flag and restarts
+ *  the loaded clip through the channel worker (direction byte ?
+ *  -1 : +1 -> Play(0,0,0), a restart from position 0). An unloaded
+ *  channel skips the record entirely - no flags, no worker call.
+ *
+ *  This is the menu sound engine of both games: the boot OP25
+ *  pairs arm select@ch0/click@ch1 silently, and the zone loop's
+ *  own OP26 records sound them - "26 01 01 00 00" restarts
+ *  click@ch1 on a button press (the wait byte stalls the VM until
+ *  the clip ran out), "26 00 00 00 00" restarts select@ch0 on a
+ *  hover. BRAND opens with OP25(SE_106.WAV on ch 0, gate=0)
+ *  followed by "26 00 00 00 00" - the splash jingle is started by
+ *  exactly this restart. The historic port ran StopSound here and
+ *  killed the splash music; the later volume-ramp reading
+ *  merely set the volume, which worked only because the
+ *  (wrong) OP25 played the clips at load.
+ *
+ *  Port: the mixer has no "loaded but idle" state, so the load is
+ *  the remembered clip name and the restart plays it by name -
+ *  PlaySound halts the channel first, which is the restart. The
+ *  wait byte parks the VM until the clip goes quiet (the OP25
+ *  wait model).
  */
 bool EngineWill::OP26(){
-	Uint16 channel=GETWORD(script->buffer+script->index+0);
+	Uint8 channel=GETBYTE(script->buffer+script->index+0);
+	Uint8 waitflag=GETBYTE(script->buffer+script->index+1);
+	Uint8 direction=GETBYTE(script->buffer+script->index+2);
 	script->index+=script_v2?4:2;
+
+	int slot=(channel==0)?0:1;
+	if(armed_channel[slot]!=channel || !armed_sound[slot].length()){
+		// PC: no load on the channel - the CG-mode loops hit this,
+		// their tables come without any OP25 arming
+		return false;
+	}
+	if(!direction){
+		// Restart the loaded clip from the top of its channel
+		if(PlaySound(armed_sound[slot],channel,0)){
+			LogVerbose("OP26: restart %s@%d (wait=%d)",
+					armed_sound[slot].c_str(),channel,waitflag);
+			if(waitflag){
+				soundwait_channel=channel;
+				state=WILLSTATE_WAITTIME;
+				return true;
+			}
+		}
+	}
+	else{
+		// No corpus record of either game carries this; kept at the
+		// historic fade-down reading
+		SetVolumeSound(channel,0);
+		StopSound(channel);
+		if(waitflag){
+			return true;
+		}
+	}
+	return false;
+}
+
+/*! \brief Park a sound channel (OP27)
+ *
+ *  PC ground truth (Critical.exe case 0x27 @0x404ea2, Maid.exe
+ *  opcode_dispatch case 0x27): "27 <ch><pad>" feeds the channel
+ *  worker (0x419270 / sub_4212E0) with direction 0 - the only
+ *  branch without a Play: IDirectSoundBuffer::Stop,
+ *  SetCurrentPosition(0), SetVolume. The loop and wait flags are
+ *  cleared, the "clip loaded" flag stays set, so a later OP26
+ *  restarts the clip from 0. CP S_001 0x376 uses it to silence the
+ *  looping SE_03 bed under the opening dogfight; the menu click
+ *  passes park ch0 with it at the top of every pass (LMM MAINMENU
+ *  0x96, CP MAINMENU 0x8F) - which on a press also cuts a select
+ *  clip still sounding from the hover.
+ *  Port: the mixer has no "loaded but idle" state - Mix_HaltChannel
+ *  plus the chunk release is the equivalent stop; the channel's
+ *  remembered load (armed_sound) survives, so a later OP26 can
+ *  still restart it, exactly like the PC buffer.
+ */
+bool EngineWill::OP27(){
+	Uint8 channel=GETBYTE(script->buffer+script->index+0);
+	script->index+=2;
+	bool wasplaying=IsSoundPlaying(channel);
 	StopSound(channel);
+	LogVerbose("OP27: park channel %d (was playing=%d)",
+			channel,wasplaying);
+	return false;
+}
+
+/*! \brief Hard-stop a sound channel (OP28)
+ *
+ *  PC ground truth (Critical.exe case 0x28 @0x404ef0 -> sub_419210,
+ *  Maid.exe case 0x28 -> sub_41F160): "28 <ch><pad>" is the full
+ *  teardown of the channel - IDirectSoundBuffer::Stop + Release,
+ *  the buffer pointer and its name wiped, loop/wait/loaded flags
+ *  zeroed. CP S_001 0x379 releases the parked SE_03 buffer right
+ *  after the OP27; LMM runs "28 00 00" ahead of every voice record
+ *  (the same stop-and-release its OP23 does on channel 3).
+ *  Port: StopSound already is stop + free; the channel's
+ *  remembered load is released here too, so a later OP26 finds
+ *  an empty channel like on the PC.
+ */
+bool EngineWill::OP28(){
+	Uint8 channel=GETBYTE(script->buffer+script->index+0);
+	script->index+=2;
+	bool wasplaying=IsSoundPlaying(channel);
+	StopSound(channel);
+	int slot=(channel==0)?0:1;
+	if(armed_channel[slot]==channel){
+		armed_sound[slot]="";
+		armed_channel[slot]=-1;
+	}
+	LogVerbose("OP28: stop channel %d (was playing=%d)",
+			channel,wasplaying);
+	return false;
+}
+
+/*! \brief Fade the BGM out (OP29)
+ *
+ *  PC (opcode_dispatch case 0x29 + the fade worker 0x40A0B0):
+ *  "29 <u8 ticks><u8 pad>" arms a background ramp of the music volume
+ *  down to zero over 100*ticks milliseconds; when the ramp completes
+ *  the worker itself stops the stream (0x40A19D -> sub_41FBD0), so
+ *  the fade is a soft stop. The record never stalls the VM - S_001
+ *  pairs it with "0b 0f 00"+"05 00" (a 1.5s timer wait) so the fade
+ *  runs out just before the OP22 hard stop, and a fade still in
+ *  flight is cancelled by a new one (sub_40A1C0 sets the abort flag
+ *  the worker checks between 20ms ramp steps).
+ *  Port: Mix_FadeOutMusic ramps the volume inside the audio
+ *  callback and halts the track at the end - the same shape without
+ *  a thread.
+ */
+bool EngineWill::OP29(){
+	Uint8 ticks=GETBYTE(script->buffer+script->index+0);
+	script->index+=script_v2?2:4;
+	FadeOutMusic(ticks*100);
 	return false;
 }
 
@@ -1235,7 +1857,8 @@ bool EngineWill::OP42(){
 			}
 		}
 		else{
-			text+=script->buffer[script->index++];
+			char escape=script->buffer[script->index++];
+			text+=escape;
 		}
 	}
 	script->index++;
@@ -1247,7 +1870,7 @@ bool EngineWill::OP42(){
 	return true;
 }
 
-/*! Load animation
+/*! Load animation (LMM: sprite layer + ANM track)
  */
 bool EngineWill::OP43(){
 	// Parse parameters
@@ -1268,26 +1891,144 @@ bool EngineWill::OP43(){
 		anim_data=0;
 	}
 //*
-	anim_data=LoadAnimation(text);
-	// Display background frame
+	// LMM char_data sprites carry their transparency in a separate
+	// .MSK resource (8bpp WIPF whose palette grayscale IS the alpha
+	// ramp). Loading the .WIP frames alone yields opaque rectangles:
+	// the heroine rendered as a black 368x480 box that flickered over
+	// the scene (masked-vs-unmasked alternation across transitions).
+	// LoadMaskedAnimation merges WIP+MSK per pixel, exactly like the
+	// dialog window (winbase0) already does.
+	SDL_Surface **masked=LoadMaskedAnimation(text);
+	if(masked){
+		if(anim_data && anim_data->frames){
+			for(int i=0;anim_data->frames[i];i++){
+				SDL_FreeSurface(anim_data->frames[i]);
+			}
+			delete anim_data;
+			anim_data=0;
+		}
+		anim_data=new WILLANIMATION();
+		anim_data->name=text;
+		anim_data->frames=masked;
+		// char_data (re)arms the layer-visible flag (PC dword_654C64=1)
+		anim_data->sprite_visible=true;
+		// Masked pair loaded: this is an LMM heroine sprite (char_data)
+		anim_data->masked=true;
+		for(int i=0;i<100;i++){
+			anim_data->visible[i]=false;
+		}
+		// Decode the 100x804 slot grid of the same-stem .ANM (PC
+		// anm_load 0x40BB50): per slot u32 loop flag + 100 interleaved
+		// (frame, hold_ms) pairs, frame column ends at 0xFFFFFFFF.
+		// Slot 0 = mouth track, slot 1 = idle eye blinks.
+		for(int s=0;s<100;s++){
+			anim_data->anim_loop[s]=0;
+			anim_data->anim_count[s]=0;
+		}
+		RWops *anmblob=LoadOther(text,"anm");
+		if(anmblob && anmblob->Size()){
+			int asize=anmblob->Size();
+			unsigned char abuffer[asize];
+			if(anmblob->Read(abuffer,asize)==asize){
+				// BOUNDS: see LoadAnimation - short grids read only
+				// the whole slots that physically fit (device crash
+				// on 8 KB menu .ANMs walking off the stack buffer)
+				int full_slots=(asize-9)/804;
+				if(full_slots>100){
+					full_slots=100;
+				}
+				for(int s=0;s<full_slots;s++){
+					const unsigned char *slot=abuffer+9+(804*s);
+					anim_data->anim_loop[s]=GETDWORD(slot);
+					int n=0;
+					for(int k=0;k<100;k++){
+						Uint32 f=GETDWORD(slot+4+(8*k));
+						if(f==0xFFFFFFFF){
+							break;
+						}
+						anim_data->anim_frames[s][k]=f;
+						anim_data->anim_times[s][k]=GETDWORD(slot+8+(8*k));
+						n++;
+					}
+					anim_data->anim_count[s]=n;
+				}
+			}
+			delete anmblob;
+		}
+		anim_data->active_slot=-1;
+		anim_data->pc=0;
+		anim_data->track_start=0;
+		anim_data->next_tick=0;
+		anim_data->playing=0;
+		anim_data->last_index=0;
+		// Voice-side player starts disarmed; OP23 arms it per line
+		anim_data->voice_slot=-1;
+		anim_data->voice_playing=0;
+		anim_data->voice_track_start=0;
+		anim_data->voice_next_tick=0;
+		anim_data->voice_last_index=0;
+	}
+	else{
+		// No masked pair: keep the historic .ANM-driven load (menu and
+		// table animations such as mainan stay on this path)
+		if(anim_data && anim_data->frames){
+			for(int i=0;anim_data->frames[i];i++){
+				SDL_FreeSurface(anim_data->frames[i]);
+			}
+			delete anim_data;
+		}
+		// Legacy .ANM-driven load: no .MSK pair exists, so this is a
+		// menu/table track (mainan) - not a heroine sprite
+		anim_data=LoadAnimation(text);
+		if(anim_data){
+			anim_data->masked=false;
+			// menu/table track: never drives the sprite layer
+			anim_data->sprite_visible=false;
+		}
+	}
+
+	// LMM sprite semantics: char_data names a heroine outfit whose WIP
+	// holds the base sprite (frame 0) plus mouth/eye deltas (later
+	// frames at their own WIPF rects). The sprite must STAY on screen
+	// as a persistent layer; the old one-shot aniSurface copy was
+	// freed by the next SetTransit, so characters blinked away during
+	// dialogue. Compose the base frame and hand the ANM track to the
+	// sprite player (driven by OP45 anim_start / EventGameTick).
+	// NB: menu/table tracks (mainan & co, no .MSK pair) stay on the
+	// legacy anim_data path - they are not heroine sprites, so the
+	// persistent centered layer must NOT engage for them.
+	sprite_name=text;
+	StopSpriteAnimation();
 	SDL_Rect rect;
 	if(anim_data && anim_data->frames && anim_data->frames[0] &&
+				anim_data->name==text && anim_data->masked){
+		ComposeSpriteFrame(0);
+	}
+	else if(anim_data && anim_data->frames && anim_data->frames[0] &&
 				GetImagePosition(anim_data->name,0,&rect)){
+		// CP-era display path (restored): unmasked menu/table tracks
+		// put their frame 0 into aniSurface by its WIPF rect, and
+		// SetTransit carries it over the transition onto the display
+		// (MAINMENU's mainan captions, the Critical Point menu art).
+		// this block was dropped when the masked sprite layer moved
+		// in: the click maps kept working, but the menu graphics
+		// never reached the screen again (blank Critical Point menus).
 		SDL_Surface *frame=anim_data->frames[0];
-
-		if (!prev_aniSurface)
-            prev_aniSurface = EDL_CreateSurface(frame->w,frame->h);
-        if (!aniSurface)
-            aniSurface = EDL_CreateSurface(frame->w,frame->h);
-
-        SDL_Surface *displaySurface = display->GetSurface();
-
-        if (displaySurface)
-            EDL_BlendSurface(displaySurface,0,prev_aniSurface,0);
-
-		if(frame){
-            EDL_BlendSurface(frame,0,aniSurface,&rect);
-		//	display->Blit(frame,0,&rect);
+		if(!prev_aniSurface){
+			prev_aniSurface=EDL_CreateSurface(frame->w,frame->h);
+		}
+		if(!aniSurface || aniSurface->w<frame->w || aniSurface->h<frame->h){
+			if(aniSurface){
+				SDL_FreeSurface(aniSurface);
+			}
+			aniSurface=EDL_CreateSurface(frame->w,frame->h);
+		}
+		SDL_Surface *displaySurface=display->GetSurface();
+		if(displaySurface && prev_aniSurface){
+			EDL_BlendSurface(displaySurface,0,prev_aniSurface,0);
+		}
+		if(aniSurface){
+			EDL_BlendSurface(frame,0,aniSurface,&rect);
 		}
 	}
 	else if(!anim_data){
@@ -1298,15 +2039,460 @@ bool EngineWill::OP43(){
 	return false;
 }
 
-/*! Enable animation in table
+/*! \brief Composites an LMM sprite frame onto the persistent layer
+ *
+ *  Frame 0 is the full base sprite (e.g. MARI_C 368x480); frames 1+
+ *  are small deltas (mouth 92x44 @ 181,137; eyes 16x19 @ 222,181)
+ *  positioned by their own WIPF headers. Showing frame N means: start
+ *  from the base, then blit every delta up to N at its hint rect.
+ *
+ *  The composition surface holds the sprite in ITS OWN coordinate
+ *  space (base at 0,0); the WIPF frame hints of the base are relative
+ *  to the character cell, not the screen. On-screen placement is
+ *  applied at the final display blit: the PC original centers the
+ *  standing sprite horizontally (MARI_C 368px wide sits at x=136 on
+ *  the 640px stage, head flush to the top; VLM-measured off the
+ *  reference captures: figure spans ~20%..80% of the width).
+ */
+void EngineWill::ComposeSpriteFrame(int Frame){
+	if(!anim_data || !anim_data->frames || !anim_data->frames[0]){
+		return;
+	}
+	SDL_Surface *base=anim_data->frames[0];
+
+	// Persistent composition surface: sized after the base sprite and
+	// kept between frames so deltas overlay (not replace) the base
+	if(!aniSurface || aniSurface->w<base->w || aniSurface->h<base->h){
+		if(aniSurface){
+			SDL_FreeSurface(aniSurface);
+		}
+		aniSurface=EDL_CreateSurface(base->w,base->h);
+	}
+	if(!aniSurface){
+		return;
+	}
+	SDL_FillRect(aniSurface,0,0);
+
+	// Base sprite fills the whole cell; deltas carry their own offsets
+	SDL_Rect dst={0,0,base->w,base->h};
+	EDL_BlitSurface(base,0,aniSurface,&dst);
+	for(int i=1;i<=Frame && anim_data->frames[i];i++){
+		SDL_Rect r;
+		if(GetImagePosition(anim_data->name,i,&r)){
+			EDL_BlitSurface(anim_data->frames[i],0,aniSurface,&r);
+		}
+	}
+
+	// Push the composed sprite to the display as a persistent layer,
+	// centered horizontally (PC placement, see the comment above)
+	SDL_Rect pos={(display->GetWidth()-base->w)/2,0,base->w,base->h};
+	display->Blit(aniSurface,0,&pos);
+	sprite_showing=Frame;
+}
+
+/*! \brief Two-delta composite: slot-0 frame + voice-track frame
+ *
+ *  The two ANM players address disjoint delta regions of the same
+ *  sprite (slot 0 = mouths, frames 1-3 at the mouth rect; slot 1 =
+ *  eye blinks frames 4-6 at the eye rect, or - on MAYU_A/D - the
+ *  mouths themselves when slot 0 is empty), so the composite is the
+ *  base plus each player's CURRENT frame blitted at its own WIPF
+ *  hint. A dead player (-1) contributes nothing: its region falls
+ *  back to the base frame exactly like the PC compositor's active-
+ *  flag gate.
+ */
+void EngineWill::ComposeSpriteFrame(int MouthFrame,int VoiceFrame){
+	if(!anim_data || !anim_data->frames || !anim_data->frames[0]){
+		return;
+	}
+	SDL_Surface *base=anim_data->frames[0];
+	if(!aniSurface || aniSurface->w<base->w || aniSurface->h<base->h){
+		if(aniSurface){
+			SDL_FreeSurface(aniSurface);
+		}
+		aniSurface=EDL_CreateSurface(base->w,base->h);
+	}
+	if(!aniSurface){
+		return;
+	}
+	SDL_FillRect(aniSurface,0,0);
+	SDL_Rect dst={0,0,base->w,base->h};
+	EDL_BlitSurface(base,0,aniSurface,&dst);
+	if(MouthFrame>0 && anim_data->frames[MouthFrame]){
+		SDL_Rect r;
+		if(GetImagePosition(anim_data->name,MouthFrame,&r)){
+			EDL_BlitSurface(anim_data->frames[MouthFrame],0,aniSurface,&r);
+		}
+	}
+	if(VoiceFrame>0 && anim_data->frames[VoiceFrame]){
+		SDL_Rect r;
+		if(GetImagePosition(anim_data->name,VoiceFrame,&r)){
+			EDL_BlitSurface(anim_data->frames[VoiceFrame],0,aniSurface,&r);
+		}
+	}
+	SDL_Rect pos={(display->GetWidth()-base->w)/2,0,base->w,base->h};
+	display->Blit(aniSurface,0,&pos);
+	// sprite_showing tracks the visible composite id; with two players
+	// the pair (mouth,voice) is the id, folded into one int for the
+	// legacy users (transit snapshot only checks >= 0)
+	sprite_showing=(MouthFrame>0?MouthFrame:0)|(VoiceFrame>0?0x100:0);
+}
+
+/*! anim_start - start the sprite ANM track (LMM byte-verified)
+ *
+ *  LMM packs this opcode as "45 <u8 layer> <u8 frame> <u8 wait> <u8 0>"
+ *  (5 bytes total; S_008: 45 01 00 01 00 right after the MARI_C
+ *  char_data). The old u16 read consumed the wrong bytes and never
+ *  started anything. Layer 0 addresses table/menu tracks (kept on the
+ *  legacy visible[] path), layers 1-2 drive the character sprite:
+ *  the ANM program's [1 <frame> <hold_ms>] records flip the mouth and
+ *  eye deltas over the persistent base sprite.
  */
 bool EngineWill::OP45(){
-	Uint16 index=GETWORD(script->buffer+script->index+1);
+	Uint8 layer=GETBYTE(script->buffer+script->index+0);
+	Uint8 slot=GETBYTE(script->buffer+script->index+1);
+	Uint8 wait=GETBYTE(script->buffer+script->index+2);
+	//Uint8 flags=GETBYTE(script->buffer+script->index+3);
 	script->index+=4;
-	if(anim_data){
-		anim_data->visible[index]=true;
+	LogVerbose("ANIM_START:%d:%d:%d",layer,slot,wait);
+	if(layer==0){
+		// Table/menu animation: keep the legacy visibility semantics
+		if(anim_data && slot<100){
+			anim_data->visible[slot]=true;
+		}
+		// menu button blink: PC case 0x45 sets v11 = fire byte,
+		// so the dispatcher re-enters this record every idle pass
+		// until the addressed ANM slot program finishes (anm_ticker
+		// runs it on wall clock; the program flashes the pressed
+		// button frame twice). Arm the slot player here and park the
+		// VM on it; EventGameTick advances the frames and releases
+		// the wait when the program runs out (non-looping slots
+		// only - a looping blink would deadlock the VM, and MAINMENU
+		// armed tracks are exactly the one-shot button programs).
+		if(wait && anim_data && slot<100 && anim_data->anim_count[slot]>0){
+			blink_slot=slot;
+			blink_pc=0;
+			blink_start=SDL_GetTicks();
+			blink_next_tick=blink_start+anim_data->anim_times[slot][0];
+			blink_last_index=0xFFFFFFFF;
+			LogVerbose("Menu blink: slot %d armed, %d steps",
+					slot,anim_data->anim_count[slot]);
+			return true;
+		}
+	}
+	else{
+		StartSpriteAnimation(layer,slot,wait);
 	}
 	return false;
+}
+
+/*! \brief Starts the LMM sprite ANM track (OP45 anim_start)
+ *
+ *  PC ground truth (opcode 0x45 dispatcher): the record is
+ *  "45 <u8 layer> <u8 slot> <u8 v> <u8 0>" and addresses the (layer,slot)
+ *  track of the .ANM loaded into that layer by char_data. LMM story
+ *  scripts always start (1,0) or (2,0) - slot 0, the mouth program -
+ *  which free-runs (file loop flag) for the rest of the scene.
+ *
+ *  The old port used the LAYER byte as the slot index: for the B/D
+ *  outfits (whose slot 1 carries the eye-blink program) that animated
+ *  EYES as the main track and never showed the mouth at all. Fixed:
+ *  the slot comes from byte 1 of the record.
+ */
+void EngineWill::StartSpriteAnimation(Uint8 Layer,Uint8 Slot,Uint8 Wait){
+	if(!anim_data || !anim_data->frames){
+		LogError("ANM start without a track: %s",sprite_name.c_str());
+		return;
+	}
+	// Menu/table tracks (unmasked) are transit passengers, not sprite
+	// layers: never start a player on them (see StartVoiceAnimation)
+	if(!anim_data->masked){
+		LogVerbose("ANM start on unmasked track %s: ignored",
+				sprite_name.c_str());
+		return;
+	}
+	int slot=Slot;
+	if(slot>=100 || !anim_data->anim_count[slot]){
+		// Addressed slot carries no program (MAYU_A/D slot 0 is empty:
+		// their ONLY mouth track is the voice-armed slot 1). The PC
+		// track dies on its first evaluator pass - arm nothing
+		LogVerbose("ANM start on empty slot %d: %s",
+				slot,sprite_name.c_str());
+		anim_data->playing=0;
+		anim_data->active_slot=-1;
+		return;
+	}
+	// Fresh start: arm the track with a new clock; the evaluator's
+	// next pass composes step 0 (the PC OP45 never composites itself)
+	anim_data->active_slot=slot;
+	anim_data->pc=0;
+	anim_data->track_start=SDL_GetTicks();
+	anim_data->next_tick=0;
+	anim_data->last_index=0xFFFFFFFF;
+	anim_data->playing=1;
+	LogVerbose("ANM track started: %s (layer %d, slot %d)",
+			sprite_name.c_str(),Layer,slot);
+}
+
+/*! \brief Arms the voice-side ANM track (OP23 play_voice)
+ *
+ *  PC ground truth (dispatcher case 0x23): the voice record's
+ *  (layer,slot) operands activate that track with a fresh clock
+ *  (active=1, kill=0, clock=now) and remember it as THE voice track;
+ *  when the voice channel goes quiet, the dispatcher watchdog kills
+ *  it at the next terminator pass. LMM arms (1,1)x2034 and (2,1)x158:
+ *  slot 1 is the eye-blink overlay for the MARI/AYA B/D outfits and
+ *  the ONLY mouth program for MAYU_A/D - the real lip-sync. (-1,*)
+ *  records (x33) arm nothing.
+ */
+void EngineWill::StartVoiceAnimation(Sint16 Layer,Sint16 Slot){
+	if(!anim_data || !anim_data->frames){
+		return;
+	}
+	// PC ground truth: the voice record arms the track of the
+	// char_data SPRITE loaded into the addressed layer. When no
+	// char_data is active the layer holds no sprite at all - but the
+	// port's single anim_data slot may still hold the leftover menu/
+	// table .ANM (e.g. menuan after MAINMENU). Arming the voice track
+	// on that unmasked animation made the ticker recompose the menu's
+	// full-screen frame over the running scene on every voice line
+	// (user-visible in S_004: the title menu flashing over the 18+
+	// CG scene on MARI010/MARI011). Menu/table tracks are not sprite
+	// layers: never arm on them.
+	if(!anim_data->masked){
+		LogVerbose("Voice track on unmasked track %s: ignored",
+				sprite_name.c_str());
+		return;
+	}
+	// The port keeps one sprite layer (the last char_data); the record
+	// layer selects which heroine's ANM to run, and scripts always load
+	// the speaker right before their line, so the current sprite is the
+	// addressed one in practice
+	int slot=Slot;
+	if(slot<0 || slot>=100 || !anim_data->anim_count[slot]){
+		// Slot carries no program (e.g. MARI_C slot 1): the PC track
+		// dies on its first evaluator pass; the port simply never arms
+		LogVerbose("Voice track on empty slot %d: %s",
+				slot,sprite_name.c_str());
+		return;
+	}
+	anim_data->voice_slot=slot;
+	anim_data->voice_track_start=SDL_GetTicks();
+	anim_data->voice_next_tick=0;
+	anim_data->voice_last_index=0xFFFFFFFF;
+	anim_data->voice_playing=1;
+	LogVerbose("Voice track armed: %s (layer %d, slot %d)",
+			sprite_name.c_str(),Layer,slot);
+}
+
+/*! \brief Voice watchdog + voice-track evaluator (EventGameTick)
+ *
+ *  Mirrors the PC dispatcher head @0x412DB0: while a VOICE.ARC clip
+ *  that armed the voice track is playing, nothing happens; the moment
+ *  the channel goes quiet (!sub_41F1C0(3) -> !IsSoundPlaying), the
+ *  kill-at-terminator is armed on the remembered track - the program
+ *  finishes its current cycle, then the track dies and its delta is
+ *  DROPPED from the composite (the sprite region returns to the base
+ *  frame: Mayu's mouth closes, Mari's eyes rest). That drop is what
+ *  the PC compositor's active-flag gate does with dead tracks.
+ */
+void EngineWill::TickVoiceAnimation(){
+	if(!anim_data || !anim_data->frames){
+		return;
+	}
+	// Watchdog: clip ended -> arm the kill (once)
+	if(voice_armed && !IsSoundPlaying(VA_VOICES)){
+		voice_armed=false;
+		if(anim_data->voice_playing==1){
+			anim_data->voice_playing=2;
+			LogVerbose("Voice ended: kill-at-terminator armed");
+		}
+	}
+}
+
+/*! \brief Advances the sprite ANM tracks (call from EventGameTick)
+ *
+ *  Mirrors the PC pair anm_ticker (0x40BCC0) + evaluator (0x401AA0):
+ *  walk the slot's cumulative duration table against the wall clock
+ *  since track_start; the index may only advance by ONE step per tick
+ *  (the evaluator clamps catch-up to last_index+1), so a stalled frame
+ *  rate never fast-forwards the mouth. On the terminator:
+ *    loop flag set -> reset the clock and keep cycling;
+ *    no loop       -> finish (stop on the last frame).
+ *  The voice-side slot runs the same evaluator semantics as a second,
+ *  parallel player (the PC ticker sweeps both slots the same way) and
+ *  additionally honors the watchdog kill: when the voice clip has
+ *  ended (voice_playing==2), the current cycle plays out and the track
+ *  dies - its delta drops from the composite (mouth closes / eyes
+ *  rest), instead of flapping forever after the line.
+ */
+void EngineWill::TickSpriteAnimation(){
+	if(!anim_data || !anim_data->frames){
+		return;
+	}
+	// Unmasked menu/table tracks (mainan & co) have no sprite layer:
+	// their graphics ride the CP-era transit snapshot only (see OP43 /
+	// SetTransit). Running the players on them recomposes the menu's
+	// full-screen frame over the scene (the S_004 flash bug).
+	if(!anim_data->masked){
+		return;
+	}
+	Uint32 now=SDL_GetTicks();
+	// -2 = player did not change this tick (leave as-is in the
+	// composite); -1 = player has no delta (drop it); >=0 = WIP frame
+	int mouth_frame=-2;
+	int voice_frame=-2;
+
+	// ---- Slot-0 player (OP45 anim_start; the mouth program) ----
+	if(anim_data->playing){
+		int slot=anim_data->active_slot;
+		if(slot>=0 && slot<100 && anim_data->anim_count[slot]){
+			int count=anim_data->anim_count[slot];
+			Uint32 elapsed=now-anim_data->track_start;
+
+			// Cumulative-duration lookup (evaluator 0x401AA0): find the
+			// first step whose cumulative time exceeds elapsed
+			Uint32 acc=0;
+			int index=0;
+			while(index<count){
+				acc+=anim_data->anim_times[slot][index];
+				if(acc>elapsed){
+					break;
+				}
+				index++;
+			}
+			if(index>=count){
+				// Hit the terminator
+				if(anim_data->anim_loop[slot] && anim_data->playing==1){
+					// Loop: reset the track clock, stay within the program
+					anim_data->track_start=now;
+					anim_data->pc=0;
+					anim_data->last_index=0xFFFFFFFF;
+					index=0;
+				}
+				else{
+					// No loop (or finish-after-cycle): hold the last
+					// frame and stop the track
+					anim_data->pc=count-1;
+					mouth_frame=anim_data->anim_frames[slot][count-1];
+					anim_data->playing=0;
+				}
+			}
+			else{
+				// Catch-up clamp: at most one step forward per tick (the
+				// evaluator returns last_index+1 when the walk jumps)
+				if(anim_data->last_index!=0xFFFFFFFF &&
+						index>(int)anim_data->last_index+1){
+					index=anim_data->last_index+1;
+				}
+				if(!((Uint32)index==anim_data->last_index &&
+						anim_data->next_tick && now<anim_data->next_tick)){
+					mouth_frame=anim_data->anim_frames[slot][index];
+				}
+				anim_data->pc=index;
+				anim_data->last_index=index;
+				// Hold this frame for its own duration
+				Uint32 hold=anim_data->anim_times[slot][index];
+				anim_data->next_tick=now+(hold?hold:100);
+			}
+		}
+	}
+
+	// ---- Voice-side player (OP23-armed slot; parallel semantics) ----
+	if(anim_data->voice_playing){
+		int slot=anim_data->voice_slot;
+		if(slot>=0 && slot<100 && anim_data->anim_count[slot]){
+			int count=anim_data->anim_count[slot];
+			Uint32 elapsed=now-anim_data->voice_track_start;
+
+			Uint32 acc=0;
+			int index=0;
+			while(index<count){
+				acc+=anim_data->anim_times[slot][index];
+				if(acc>elapsed){
+					break;
+				}
+				index++;
+			}
+			if(index>=count){
+				// Terminator: loop resets the clock; a watchdog kill
+				// (voice ended) dies here after finishing the cycle
+				if(anim_data->anim_loop[slot] && anim_data->voice_playing==1){
+					anim_data->voice_track_start=now;
+					anim_data->voice_last_index=0xFFFFFFFF;
+					index=0;
+				}
+				else{
+					// Track dead: DROP the delta (the composite returns
+					// to the base frame for that region - the PC active-
+					// flag gate in the compositor). Explicit -1 forces
+					// the recompose so the drop actually shows
+					anim_data->voice_playing=0;
+					voice_frame=-1;
+				}
+			}
+			else{
+				if(anim_data->voice_last_index!=0xFFFFFFFF &&
+						index>(int)anim_data->voice_last_index+1){
+					index=anim_data->voice_last_index+1;
+				}
+				if(!((Uint32)index==anim_data->voice_last_index &&
+						anim_data->voice_next_tick && now<anim_data->voice_next_tick)){
+					voice_frame=anim_data->anim_frames[slot][index];
+				}
+				anim_data->voice_last_index=index;
+				Uint32 hold=anim_data->anim_times[slot][index];
+				anim_data->voice_next_tick=now+(hold?hold:100);
+			}
+		}
+	}
+
+	// Recompose when either player changed this tick; the unchanged
+	// player contributes its current frame (dead players contribute
+	// nothing) so the composite always reflects both tracks.
+	// an invisible layer (OP49 handshake) composes nothing - the
+	// PC compositor's active-flag gate; a voice track armed on a
+	// retired sprite must not stamp it over the running scene
+	if((mouth_frame!=-2 || voice_frame!=-2) && anim_data->sprite_visible){
+		if(mouth_frame==-2){
+			mouth_frame=-1;
+			if(anim_data->playing && anim_data->active_slot>=0 &&
+					anim_data->active_slot<100 &&
+					anim_data->last_index!=0xFFFFFFFF &&
+					(int)anim_data->last_index<anim_data->anim_count[anim_data->active_slot]){
+				mouth_frame=anim_data->anim_frames[anim_data->active_slot][anim_data->last_index];
+			}
+		}
+		if(voice_frame==-2){
+			voice_frame=-1;
+			if(anim_data->voice_playing && anim_data->voice_slot>=0 &&
+					anim_data->voice_slot<100 &&
+					anim_data->voice_last_index!=0xFFFFFFFF &&
+					(int)anim_data->voice_last_index<anim_data->anim_count[anim_data->voice_slot]){
+				voice_frame=anim_data->anim_frames[anim_data->voice_slot][anim_data->voice_last_index];
+			}
+		}
+		ComposeSpriteFrame(mouth_frame,voice_frame);
+	}
+}
+
+/*! \brief Frees the sprite ANM player state (OP43 reload, shutdown)
+ */
+void EngineWill::StopSpriteAnimation(){
+	sprite_showing=-1;
+	// anim_data itself belongs to OP43's lifecycle; only the playback
+	// state lives here. Reset it so a stale slot index can never
+	// outlive its buffer. The voice-side player dies with the sprite
+	// too (PC: char_data reload zeroes the whole layer track block);
+	// a still-playing clip must not re-arm the watchdog afterwards.
+	if(anim_data){
+		anim_data->playing=0;
+		anim_data->pc=0;
+		anim_data->active_slot=-1;
+		anim_data->voice_playing=0;
+		anim_data->voice_slot=-1;
+	}
+	voice_armed=false;
 }
 
 /*! \brief Loads a background, composing layered WIPF graphics
@@ -1358,10 +2544,19 @@ SDL_Surface *EngineWill::LoadComposedBackground(uString Name){
 }
 
 /*! Load background
+ *
+ *  PC grammar: "46 [u16 x][u16 y][u16 framebit][u16 ?][u8 ?] name".
+ *  The framebit word is a BITMASK over the WIPF patch frames (bit 0
+ *  = frame 1): S_001's opening loads OPCG nine times with one-hot
+ *  values 1..0x100 (each beat swapping the 640x100 subtitle band at
+ *  y=189), scene CGs like S_155's EV_23 composite patch subsets
+ *  (0x0c/0x0d/0x0e) progressively. Plain loads (BG, EDG, MT, BL)
+ *  carry 0 and render the base frame. See LoadFrameBackground.
  */
 bool EngineWill::OP46(){
 	Uint16 x=GETWORD(script->buffer+script->index+0);
 	Uint16 y=GETWORD(script->buffer+script->index+2);
+	Uint16 framebit=GETWORD(script->buffer+script->index+4);
 	//Uint8 i=GETBYTE(script->buffer+script->index+8);
 	script->index+=9;
 	aString text;
@@ -1369,9 +2564,15 @@ bool EngineWill::OP46(){
 		text+=script->buffer[script->index++];
 	}
 	script->index++;
-	SDL_Surface *image=LoadComposedBackground(text);
+	SDL_Surface *image=LoadFrameBackground(text,framebit);
 	LogVerbose("LoadImage%s",text.c_str());
 	if(image){
+		// PC: every load_bg sets dword_654C08[0]=1 - the
+		// background layer re-enters the composition even if an
+		// earlier OP47(0) detached it (MAINMENU runs "47 00" right
+		// before jumping into the game; the first OP46 of S_001
+		// brings the layer back)
+		bg_layer_enabled=true;
 		SDL_Rect r={x,y,image->w,image->h};
 		if (!prev_backgroudSurface)
             prev_backgroudSurface = EDL_CreateSurface(image->w,image->h);
@@ -1394,17 +2595,130 @@ bool EngineWill::OP46(){
 	return false;
 }
 
+/*! \brief Background load honoring the OP46 frame bitmask
+ *
+ *  The OP46 frame word is a BITMASK over the WIPF patch frames
+ *  (bit 0 = frame 1): S_001's opening beats walk one-hot values
+ *  1,2,4,...,0x80,0x100 for the OPCG subtitle band, while scene
+ *  CGs composite several patches at once (S_155 EV_23: 0x0c/0x0d/
+ *  0x0e layer frame subsets progressively). Every composition
+ *  starts from frame 0 (the full base art) and blits each selected
+ *  patch at its header x/y. Bitmask 0 keeps the legacy composed
+ *  path (plain frame-0 / CP two-layer loads).
+ */
+SDL_Surface *EngineWill::LoadFrameBackground(uString Name,Uint16 FrameBit){
+	if(!FrameBit){
+		return LoadComposedBackground(Name);
+	}
+
+	// Decode the base frame plus every selected patch
+	RWops *blob=LoadOther(Name,"wip");
+	if(!blob){
+		return LoadComposedBackground(Name);
+	}
+	SDL_Surface *base=CWill::wip(blob,0);
+	if(!base){
+		delete blob;
+		return LoadComposedBackground(Name);
+	}
+
+	// Walk the WIPF frame headers once: patch N (N>=1) composites
+	// over the base at its own header position when bit N-1 is set.
+	// NB: the first 24-byte read after the 8-byte file header lands on
+	// frame 0 (the base), so its header is consumed BEFORE the loop -
+	// the historic loop read header N-1 for patch N and blitted every
+	// patch at the BASE's (0,0) hint (S_009's "Ч-что...?" shot
+	// showed the EV_05 eyes patch stamped into the top-left corner of
+	// the boat scene instead of over Mari's face at its own (375,86);
+	// the OPCG opening subtitle band never exposed it because every
+	// one of its patches carries the same (0,189) hint as the base)
+	Uint8 hdr[24];
+	blob->Seek(0,SEEK_SET);
+	if(blob->Read(hdr,8)==8 && hdr[0]=='W' && hdr[1]=='I' &&
+			hdr[2]=='P' && hdr[3]=='F'){
+		unsigned int count=hdr[4]|(hdr[5]<<8);
+		// Consume the base frame's header: patches are frames 1..count
+		if(count && blob->Read(hdr,24)!=24){
+			count=0;
+		}
+		for(unsigned int i=1;i<=count;i++){
+			if(blob->Read(hdr,24)!=24){
+				break;
+			}
+			if(i>16 || !(FrameBit&(1<<(i-1)))){
+				continue;
+			}
+			SDL_Surface *patch=CWill::wip(blob,i);
+			if(patch){
+				int px=hdr[8]|(hdr[9]<<8)|(hdr[10]<<16)|(hdr[11]<<24);
+				int py=hdr[12]|(hdr[13]<<8)|(hdr[14]<<16)|(hdr[15]<<24);
+				if(px>=0 && py>=0 &&
+						px+patch->w<=base->w && py+patch->h<=base->h){
+					SDL_Rect r={(Sint16)px,(Sint16)py,
+							(Uint16)patch->w,(Uint16)patch->h};
+					EDL_BlitSurface(patch,0,base,&r);
+				}
+				SDL_FreeSurface(patch);
+			}
+		}
+	}
+	delete blob;
+	return base;
+}
+
 /*! Set background color
  */
 bool EngineWill::OP47(){
 	Uint8 color=GETBYTE(script->buffer+script->index+0);
 	script->index+=2;
-	if(color==0){
-		display->Fill(0x000000FF);
+	// PC (opcode_dispatch case 0x47): dword_654C08[0] = param!=0 -
+	// the background layer drops out of the composition while the
+	// flag is down. MAINMENU runs "47 00" before jumping into the
+	// game (detach the menu composition); every OP46 load_bg sets
+	// the flag back to 1 (verified on the PC pseudocode, both OP46
+	// branches write dword_654C08[0]=1). The port's equivalent: the
+	// bg_layer_enabled compositor gate plus freeing the stale layer
+	// surfaces, so neither a transit nor an OP46 snapshot can feed
+	// the dropped layer back in. The early black-blit went further
+	// than the PC (it force-cleared the display pixels) and is
+	// retired: with the gate in place the layer is dead, and the
+	// OP55 fix disarms the ring mask that painted the logo-shaped
+	// remnant over the skip transition
+	bg_layer_enabled=(color!=0);
+	if(!bg_layer_enabled){
+		if(backgroudSurface){
+			SDL_FreeSurface(backgroudSurface);
+			backgroudSurface=0;
+		}
+		if(prev_backgroudSurface){
+			SDL_FreeSurface(prev_backgroudSurface);
+			prev_backgroudSurface=0;
+		}
+		// with the background layer detached the PC compositor
+		// renders a black frame - and the MAINMENU teardown sequence
+		// ("47 00" -> "4F 00..05" -> "4A 1A" transit) dissolves the
+		// menu INTO that black. The port's display widget still holds
+		// the last composed menu pixels: without an explicit wipe the
+		// post-transit blit leaves the menu visible under the S_001
+		// skip prompt (user report: prompt over the menu instead of
+		// black). Wipe the display surface here - the transit then
+		// fades menu -> black exactly like the PC.
+		// the wipe must be OPAQUE black. A zero fill is a fully
+		// transparent pixel on the RGBA display surface, and the
+		// display widget blends onto the compose target - so the
+		// transparent wipe merely uncovered the previous frame and
+		// traded "menu under the prompt" for "half menu, half black".
+		// The pixel map follows the surface format (alpha = opaque).
+		SDL_Surface *displaySurface=display->GetSurface();
+		if(displaySurface){
+			SDL_Rect all={0,0,(Sint16)displaySurface->w,
+					(Sint16)displaySurface->h};
+			SDL_FillRect(displaySurface,&all,
+					SDL_MapRGB(displaySurface->format,0,0,0));
+			display->Refresh();
+		}
 	}
-	else{
-		LogError("Unknown background color: %d",color);
-	}
+	LogVerbose("OP47: background layer %s",bg_layer_enabled?"on":"off");
 	return false;
 }
 
@@ -1470,6 +2784,12 @@ bool EngineWill::OP73(){
 }
 
 /*! Clear center overlay
+ *
+ *  Every LMM scene script opens with "49 00 00" (clear sprite slot 0)
+ *  before its own char_data/background - the scene-change handshake
+ *  that retires the previous heroine. The persistent sprite layer
+ *  must go with it, or the old character stays floating over the new
+ *  scene.
  */
 bool EngineWill::OP49(){
 	Uint16 id=GETWORD(script->buffer+script->index+0);
@@ -1478,8 +2798,30 @@ bool EngineWill::OP49(){
 		LogError("Invalid overlay id: %d",id);
 	}
 	else{
-        LogError("Clear left overlay id: %d",id);
-        clearOverlays = true;
+		LogVerbose("Clear left overlay id: %d",id);
+		clearOverlays=true;
+		// PC case 0x49 writes the layer-visible flag
+		// (dword_654C64[92*id]=0) - the compositor then skips the
+		// layer even if a voice-side ANM arm targets it later (the
+		// sprite data itself is NOT freed on the PC). Mirror the
+		// flag so a retired sprite cannot be recomposed over the
+		// new scene by StartVoiceAnimation/ComposeSpriteFrame.
+		if(anim_data){
+			anim_data->sprite_visible=false;
+		}
+		// The scene-change handshake: this opcode retires whatever
+		// aniSurface currently holds - the masked LMM heroine layer
+		// AND the CP-era menu/table tracks alike (every scene script
+		// opens with "49 00 00" before loading its own art; the menu
+		// leaves the screen exactly here when START is pressed).
+		// gating this on anim_data->masked kept the menu stuck
+		// on screen over the running game's textbox (both LMM and CP).
+		StopSpriteAnimation();
+		if(aniSurface){
+			SDL_FreeSurface(aniSurface);
+			aniSurface=0;
+			sprite_showing=-1;
+		}
 		//overlay[id]->Free();
 	}
 	return false;
@@ -1494,8 +2836,15 @@ bool EngineWill::OPB8(){
 		LogError("Invalid overlay id: %d",id);
 	}
 	else{
-        LogError("Clear right overlay id: %d",id);
-        clearOverlays = true;
+		LogVerbose("Clear right overlay id: %d",id);
+		clearOverlays=true;
+		// Same scene-change semantics as OP49 (see there)
+		StopSpriteAnimation();
+		if(aniSurface){
+			SDL_FreeSurface(aniSurface);
+			aniSurface=0;
+			sprite_showing=-1;
+		}
 		//overlay[id]->Free();
 	}
 	return false;
@@ -1513,9 +2862,13 @@ bool EngineWill::OP74(){
 
 /*! Set transition
  *
- *  The transition timing is very slow and slogs down the game unreasonably
- *  much. Disabling it seems to work *very* fine, but checking the type might
- *  be a good idea.
+ *  PC: the v2 operand is a duration in FRAMES at the original
+ *  25 fps tick (BRAND's splash fades carry 42, MAINMENU's menu
+ *  fades 27, S_001's opening beats 25-27). The historic port fed
+ *  the raw value to SDL_GetTicks() as milliseconds, so every
+ *  crossfade ran in 25-42ms - an imperceptible flash instead of
+ *  the PC's ~1.1-1.7s dissolve. Scale frames to wall-clock here;
+ *  the renderer itself (SetTransit) is unchanged.
  */
 bool EngineWill::OP4A(){
 	//Uint8 type=GETBYTE(script->buffer+script->index+0);
@@ -1533,8 +2886,11 @@ bool EngineWill::OP4A(){
 		time=GETWORD(script->buffer+script->index+1);
 		script->index+=4;
 	}
-	LogVerbose("Transition time: %dmS",time);
-	SetTransit(time);
+	// 25 fps script ticks -> milliseconds for the SDL-clock renderer
+	// (u32 arithmetic: 65535 frames would overflow a u16 product)
+	Uint32 ms=(((Uint32)time*1000)/25);
+	LogVerbose("Transition time: %dmS",ms);
+	SetTransit(ms);
 	return true;
 }
 
@@ -1549,18 +2905,47 @@ void EngineWill::SetTransit(Uint32 Duration){
         Uint32 start=SDL_GetTicks();
        // Duration+=1500;
 
+        // PC: an armed skip (dword_45FC8C skip key / 45FC90
+        // voice playing) doubles the fade progress rate in the
+        // render reader (8*a1 instead of 4*a1*(mode-24)); halve
+        // the duration to match. The dispatcher-side instant
+        // collapse to mode 27 only fires on the dword_6ACF30
+        // end-of-credits gate, which the port does not arm.
+        if(GetSkipmode() || keyctrl()){
+            Duration/=2;
+            LogVerbose("Skip transit: halved to %dmS",Duration);
+        }
+
         SDL_Surface *AllSurface = EDL_CreateSurface(800,600);
         SDL_Surface *prev_AllSurface = EDL_CreateSurface(800,600);
 
 
-        if (backgroudSurface)
+        if (backgroudSurface && bg_layer_enabled)
             EDL_BlendSurface(backgroudSurface,0,AllSurface,0);
         if (prev_backgroudSurface)
             EDL_BlendSurface(prev_backgroudSurface,0,prev_AllSurface,0);
 
-        if (aniSurface)
-                EDL_BlendSurface(aniSurface,0,AllSurface,0);
-        if (aniSurface)
+        if (aniSurface){
+                // Masked heroine sprite: same centered placement as
+                // ComposeSpriteFrame, so the transit composite matches
+                // the steady-state layer. Unmasked menu/table tracks
+                // keep the 2.6.2 placement: full-surface at origin -
+                // mainan is a 640x480 overlay whose WIPF rect is the
+                // whole screen anyway
+                if(anim_data && anim_data->masked){
+                        SDL_Rect apos={(display->GetWidth()-aniSurface->w)/2,0,
+                                        aniSurface->w,aniSurface->h};
+                        EDL_BlendSurface(aniSurface,0,AllSurface,&apos);
+                }
+                else{
+                        EDL_BlendSurface(aniSurface,0,AllSurface,0);
+                }
+        }
+        // NB: prev_aniSurface is only allocated by the legacy CP-era
+        // transition snapshot in OP43; the LMM persistent sprite layer
+        // never creates it, so guard it like every other surface here
+        // (this used to segfault MAINMENU's 27ms transitions)
+        if (prev_aniSurface)
                 EDL_BlendSurface(prev_aniSurface,0,prev_AllSurface,0);
 
         for(int id=0;id<3;id++)
@@ -1604,13 +2989,13 @@ void EngineWill::SetTransit(Uint32 Duration){
         EDLTexture *gTexture2=EDL_CreateTexture(AllSurface->w,AllSurface->h);
 
         gTexture1->lockTexture();
-        gTexture1->copyPixels( prev_AllSurface->pixels );
+        gTexture1->copyPixels( prev_AllSurface->pixels, prev_AllSurface->pitch, prev_AllSurface->h );
         gTexture1->unlockTexture();
 
         if (!effect)
         {
              gTexture2->lockTexture();
-             gTexture2->copyPixels( AllSurface->pixels );
+             gTexture2->copyPixels( AllSurface->pixels, AllSurface->pitch, AllSurface->h );
              gTexture2->unlockTexture();
         }
 
@@ -1629,7 +3014,21 @@ void EngineWill::SetTransit(Uint32 Duration){
 			double progress=(now-start)/(double)Duration;
             progress=255-(EDL_HANNING(progress,2)*255);
 
-            if (!effect)
+            if (transit_mask && transit_maskcount){
+                // PC wipe: reveal through the mask's stage frames.
+                // progress counts down from 255 (start) to 0 (end);
+                // map it onto the stage array
+                int stage=transit_maskcount-1-
+                    (int)((progress/255.0)*(transit_maskcount-1)+0.5);
+                if(stage<0) stage=0;
+                if(stage>=transit_maskcount) stage=transit_maskcount-1;
+                EDL_setupImageAlpha(AllSurface,transit_mask[stage],
+                        (Uint8)EDL_LIMIT(progress,0x00,0xFF));
+                gTexture2->lockTexture();
+                gTexture2->copyPixels( AllSurface->pixels, AllSurface->pitch, AllSurface->h );
+                gTexture2->unlockTexture();
+            }
+            else if (!effect)
             {
                 gTexture2->setAlpha((Uint8)EDL_LIMIT(progress,0x00,0xFF));
             }
@@ -1637,7 +3036,7 @@ void EngineWill::SetTransit(Uint32 Duration){
             {
                 EDL_setupImageAlpha(AllSurface,effect,(Uint8)EDL_LIMIT(progress,0x00,0xFF));
                 gTexture2->lockTexture();
-                gTexture2->copyPixels( AllSurface->pixels );
+                gTexture2->copyPixels( AllSurface->pixels, AllSurface->pitch, AllSurface->h );
                 gTexture2->unlockTexture();
             }
 
@@ -1651,14 +3050,45 @@ void EngineWill::SetTransit(Uint32 Duration){
                 gTexture2->free();
                 gTexture1 = 0;
                 gTexture2 = 0;
-                display->Blit(backgroudSurface,0);
+                if(backgroudSurface && bg_layer_enabled)
+                    display->Blit(backgroudSurface,0);
 
 
                 if (aniSurface)
                 {
-                        display->Blit(aniSurface,0);
-                        SDL_FreeSurface(aniSurface);
-                        aniSurface=0;
+                        // Persistent layer: ONLY the masked LMM heroine
+                        // sprite survives the transition (the next
+                        // char_data/ANM tick recomposes it in place).
+                        // Unmasked tracks (mainan menu art, CP table
+                        // graphics) are one-shot CP-era passengers:
+                        // they ride THIS transition onto the display
+                        // and are freed right here. Keeping them
+                        // around made the menu outlive MAINMENU -
+                        // S_001 has no OP49, so every load_bg transit
+                        // re-blitted the menu over the new scene
+                        // (user-visible: title menu stuck over the
+                        // running game's textbox in LMM and CP).
+                        // Keeping them around made the menu outlive
+                        // MAINMENU - S_001 has no OP49, so every
+                        // load_bg transit re-blitted the menu over the
+                        // new scene (user-visible: title menu stuck
+                        // over the running game's textbox in LMM and
+                        // CP).
+                        // the masked heroine re-blit is CENTERED,
+                        // matching ComposeSpriteFrame - the former
+                        // rectless Blit(aniSurface,0) stamped a second
+                        // copy at (0,0), so two Mari sprites were on
+                        // screen (left stale + right animating).
+                        if(anim_data && anim_data->masked){
+                                SDL_Rect apos={(display->GetWidth()-aniSurface->w)/2,0,
+                                                aniSurface->w,aniSurface->h};
+                                display->Blit(aniSurface,0,&apos);
+                        }
+                        else{
+                                display->Blit(aniSurface,0);
+                                SDL_FreeSurface(aniSurface);
+                                aniSurface=0;
+                        }
                 }
 
                 if (prev_aniSurface)
@@ -1738,10 +3168,53 @@ bool EngineWill::OP4D(){
 /*! Disable animation in table
  */
 bool EngineWill::OP4F(){
-	Uint16 index=GETWORD(script->buffer+script->index+1);
+	// PC case 0x4F: "4F <u8 layer> <u8 slot> <u8 v> <u8 0>" - stops the
+	// (layer,slot) track: active=0, the "shifted" render flag cleared,
+	// and the layer-dirty flag armed so the sprite recomposes once.
+	// Story scripts never address the sprite layers with it (BGMRST and
+	// friends use it on layer-0 menu tracks), but implement it properly
+	// so the semantics hold if they ever do.
+	Uint8 layer=GETBYTE(script->buffer+script->index+0);
+	Uint8 slot=GETBYTE(script->buffer+script->index+1);
+	//Uint8 v=GETBYTE(script->buffer+script->index+2);
 	script->index+=4;
-	if(anim_data){
-		anim_data->visible[index]=false;
+	if(anim_data && anim_data->masked && (layer==1 || layer==2)){
+		// Sprite-layer stop: freeze the composed frame in place (the PC
+		// keeps drawing the last frame after the track dies) and retire
+		// the player if the running track is the one addressed
+		if(anim_data->active_slot==slot){
+			anim_data->playing=0;
+		}
+		// A stop record addressing the voice-armed slot kills that
+		// player too (PC: same active/kill flag block, one per track)
+		if(anim_data->voice_slot==slot){
+			anim_data->voice_playing=0;
+		}
+	}
+	else if(anim_data && layer==0){
+		// Menu/table track: historic visibility semantics
+		if(slot<100){
+			anim_data->visible[slot]=false;
+		}
+		// the MAINMENU new-game branch fires "4F 00 00..05"
+		// (stop every menu track) between OP47(0) and the OP4A
+		// transit - the PC compositor drops the menu art from the
+		// transition right there, so the transit dissolves the menu
+		// INTO BLACK (the background layer is already detached).
+		// The port's SetTransit still composed the stale aniSurface
+		// menu snapshot into BOTH transit frames, leaving the menu
+		// visible under the S_001 skip prompt (user report: "Хотите
+		// пропустить открытие?" over the menu instead of black).
+		// Retire the menu composition with the track stop.
+		if(aniSurface){
+			SDL_FreeSurface(aniSurface);
+			aniSurface=0;
+		}
+		if(prev_aniSurface){
+			SDL_FreeSurface(prev_aniSurface);
+			prev_aniSurface=0;
+		}
+		LogVerbose("OP4F: menu composition retired (layer 0, slot %d)",slot);
 	}
 	return false;
 }
@@ -1795,7 +3268,20 @@ bool EngineWill::OP52(){
 	return false;
 }
 
-/*! Load transparent image
+/*! \brief Load the transition wipe mask (OP54)
+ *
+ *  PC (vm_op_table case 0x54): "54 [name]" loads name+".msk"
+ *  from CHIP.ARC into the transition engine (dword_45F408) - the
+ *  per-pixel wipe pattern the next OP4A transition reveals
+ *  through. LMM's splash uses BR_MASK plus the R1/R2 ring wipes;
+ *  heroine-specific scene wipes (AYA_A, MARI_A...) live in the
+ *  same MSK group. The blobs are WIPF files whose frames are the
+ *  wipe's progressive stages (BR_MASK: 8 frames).
+ *
+ *  The historic handler loaded only frame 0 through
+ *  LoadMaskedImage and fed it to SetTransit as a static alpha
+ *  ramp - a hard cut for most patterns. The port now decodes the
+ *  whole stage array; SetTransit walks it by progress.
  */
 bool EngineWill::OP54(){
 	aString text;
@@ -1803,14 +3289,76 @@ bool EngineWill::OP54(){
 		text+=script->buffer[script->index++];
 	}
 	script->index++;
+
+	// Drop any previously armed wipe
+	if(transit_mask){
+		for(int i=0;transit_mask[i];i++){
+			SDL_FreeSurface(transit_mask[i]);
+		}
+		delete [] transit_mask;
+		transit_mask=0;
+		transit_maskcount=0;
+	}
+	RWops *blob=LoadOther(text,"msk");
+	if(blob){
+		SDL_Surface **frames=CWill::wipa(blob);
+		delete blob;
+		if(frames && frames[0]){
+			int count=0;
+			while(frames[count]){
+				count++;
+			}
+			transit_mask=frames;
+			transit_maskcount=count;
+			LogVerbose("Wipe mask %s: %d stages",text.c_str(),count);
+		}
+		else if(frames){
+			delete [] frames;
+		}
+	}
+
+	// Keep the legacy static effect fallback for single-frame masks
 	if(effect){
 		SDL_FreeSurface(effect);
+		effect=0;
 	}
-	if((effect=LoadMaskedImage(text))){
-		LogVerbose("Loaded effect image:%s",text.c_str());
+	if(!transit_mask){
+		if((effect=LoadMaskedImage(text))){
+			LogVerbose("Loaded effect image:%s",text.c_str());
+		}
+		else{
+			LogError("Failed to load effect:%s",text.c_str());
+		}
 	}
-	else{
-		LogError("Failed to load effect:%s",text.c_str());
+	return false;
+}
+
+/*! \brief Disarm the transition wipe mask (OP55)
+ *
+ *  PC (opcode_dispatch case 0x55, IDA pseudocode): free the
+ *  armed mask (dword_45F408) and zero its 0x18-byte descriptor
+ *  block (dword_45F404) - the next transition falls back to the
+ *  plain alpha crossfade. BRAND arms BR_MASK for its ring splash
+ *  wipe and clears it right after with "55"; the historic port had
+ *  no handler, so the mask stayed armed for EVERY later transition
+ *  of the session - user-visible: the ring-shaped splash pattern
+ *  stamped over the skip transition and every scene change after
+ *  the game start.
+ */
+bool EngineWill::OP55(){
+	script->index+=1;
+	if(transit_mask){
+		for(int i=0;transit_mask[i];i++){
+			SDL_FreeSurface(transit_mask[i]);
+		}
+		delete [] transit_mask;
+		transit_mask=0;
+		transit_maskcount=0;
+		LogVerbose("Wipe mask cleared");
+	}
+	if(effect){
+		SDL_FreeSurface(effect);
+		effect=0;
 	}
 	return false;
 }

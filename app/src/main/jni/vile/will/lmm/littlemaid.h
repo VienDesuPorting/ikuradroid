@@ -32,12 +32,42 @@ class LittleMyMaid : public EngineWill {
 	private:
 		void LayoutTextSelection(Stringlist *items);
 		void OnSelectClosed();
+
+		//! PC word_698770[2000] (var 0x7D0) survives New Game in
+		//! the PC process .data and LMM uses it as the "opening
+		//! already watched" latch - S_001 shows the skip prompt only
+		//! when it is non-zero. Android has no persistent .data, so
+		//! the engine emulates it: the flag lives in RAM for the
+		//! session and is mirrored to a tiny raw file next to the
+		//! savegames (Cfg::Path::save) so it survives process death.
+		bool opening_watched;
+
+		//! Raw latch file IO. Plain 2-byte "1\n" payload, NOT a
+		//! Savegame TLV container - nothing but this flag ever touches
+		//! it, so there is no header to corrupt. Returns true when the
+		//! latch file exists and says "watched".
+		bool ReadOpeningLatch();
+		//! Persists the latch; logs (LogError) when the write fails -
+		//! a silent failure here was invisible on device
+		//! tests and the prompt regressed to autoplay every time
+		void WriteOpeningLatch();
 	public:
 		LittleMyMaid(uString Path);
 
 		// Overrides
 		virtual const uString NativeID();
 		virtual const uString NativeName();
+
+		//! entering S_002 means the opening ended (watched fully
+		//! OR skipped through its tail - every S_001 route jumps there,
+		//! and quickloads into the game land past it too)
+		virtual void OnScriptLoaded(uString Script);
+		//! S_002@0x3b writes var[0x7D0]=1 - mirror it
+		virtual void OnPersistentVarWrite(Uint16 Reg,Uint16 Value);
+		//! before the title chain (START -> BRAND -> MAINMENU ->
+		//! S_001) runs, force var[0x7D0] from the engine-side latch so
+		//! the skip-prompt decision never depends on script state
+		virtual void OnTitleRestore();
 };
 
 #endif

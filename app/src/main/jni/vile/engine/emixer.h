@@ -69,16 +69,18 @@ class EngineMixer : public EngineBase
 
 		// Mixer API
 		bool PlayCDDA(int Track);
-		bool PlayMusic(RWops *Music);
+		bool PlayMusic(RWops *Music,int Replays=-1);
 		void PauseMusic();
 		void ResumeMusic();
         void PauseSound(int Channel=-1);
 		void ResumeSound(int Channel=-1);
 		void StopMusic();
+		void FadeOutMusic(int Milliseconds);
 		bool SetVolumeMusic(int Volume);
 		int GetVolumeMusic();
 		bool PlaySound(RWops *Sound,int Channel,int Replays=0);
 		void StopSound(int Channel=-1);
+		bool IsSoundPlaying(int Channel);
 		bool SetVolumeSound(int Channel,int Volume);
 		int GetVolumeSound(int Channel);
 

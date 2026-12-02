@@ -34,6 +34,7 @@ class EDLTexture
 		bool unlockTexture();
 		void* getPixels();
 		void copyPixels( void* pixels );
+		void copyPixels( void* pixels, int pitch, int height );
 		void copyPixelsVideo( void* pixels0,void* pixels1, void* pixels2, int siz );
 		void readPixelsRenderer();
 		int getPitch();

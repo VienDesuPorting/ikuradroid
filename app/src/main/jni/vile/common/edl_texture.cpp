@@ -452,6 +452,25 @@ void EDLTexture::copyPixels( void* pixels )
                 memcpy( mPixels, pixels, mPitch * mHeight );
         }
 }
+
+void EDLTexture::copyPixels( void* pixels, int pitch, int height )
+{
+        // Row-wise copy honouring BOTH pitches: the source surface may
+        // be padded differently than the locked texture (GLES2 aligns
+        // texture rows to 4/8 bytes; software surfaces are tight).
+        // The single memcpy of the old copyPixels() read past the
+        // source buffer whenever the two pitches differed and smeared
+        // neighbouring rows onto the screen (white/garbage blocks on
+        // GLES2 devices - the pc software renderer never showed it).
+        if( mPixels != NULL && pixels && pitch > 0 && height > 0 && mPitch > 0 ){
+                int rows = height < mHeight ? height : mHeight;
+                Uint8 *dst = (Uint8*)mPixels;
+                Uint8 *src = (Uint8*)pixels;
+                for( int y = 0; y < rows; y++ ){
+                        memcpy( dst + y * mPitch, src + y * pitch, mPitch );
+                }
+        }
+}
 void EDLTexture::copyPixelsVideo( void* pixels0,void* pixels1, void* pixels2, int siz )
 {
     if( mPixels != NULL )

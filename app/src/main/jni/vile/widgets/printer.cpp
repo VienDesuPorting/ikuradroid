@@ -595,11 +595,16 @@ bool Printer::printnext(){
 			// The carriage is already positioned by the Clear,
 			// ClearScreen and Newline paths; resetting it here would
 			// wipe a pre-stream row advance (the ikura quote-row skip)
-			stext=EDL_CreateSurface(pos.w,pos.w);
+			// NB: the surface must match the widget rect (pos.w x pos.h).
+			// The historic pos.w x pos.w square allocated a texture
+			// far taller than the widget (SELECT: 260x260 for a 260x22
+			// strip) which painted an opaque garbage rectangle over
+			// menus and buttons on GLES2 devices.
+			stext=EDL_CreateSurface(pos.w,pos.h>0?pos.h:pos.w);
 		}
 
 		if(!stexturetext){
-			stexturetext=EDL_CreateTexture(pos.w,pos.w);
+			stexturetext=EDL_CreateTexture(pos.w,pos.h>0?pos.h:pos.w);
 		}
 
 		// Check for special characters
@@ -740,7 +745,7 @@ void Printer::Render(){
 
 		if(stexturetext){
             stexturetext->lockTexture();
-            stexturetext->copyPixels( stext->pixels );
+            stexturetext->copyPixels( stext->pixels, stext->pitch, stext->h );
             stexturetext->unlockTexture();
            // stexturetext->setBlendMode(SDL_BLENDMODE_BLEND);
 			// Use widget graphics

@@ -319,14 +319,14 @@ bool EngineVN::PlayVideo(RWops *Video){
  *  \param Name Name of music resource
  *  \return True if resource was accepted
  */
-bool EngineVN::PlayMusic(uString Name){
+bool EngineVN::PlayMusic(uString Name,int Replays){
 	// Try to load music resource (NULL stops current)
 	RWops *ops=r_bgm.GetResource(Name);
 	LogVerbose("open music: %s",Name.c_str());
 	bool retval=false;
 	if(ops){
-		LogVerbose("Playing music: %s",Name.c_str());
-		retval=EngineMixer::PlayMusic(ops);
+		LogVerbose("Playing music: %s (loops %d)",Name.c_str(),Replays);
+		retval=EngineMixer::PlayMusic(ops,Replays);
 		delete ops;
 	}
 	return retval;
@@ -336,8 +336,8 @@ bool EngineVN::PlayMusic(uString Name){
  *  \param Music Blob containing music resource
  *  \return True if resource was accepted
  */
-bool EngineVN::PlayMusic(RWops *Music){
-	return EngineMixer::PlayMusic(Music);
+bool EngineVN::PlayMusic(RWops *Music,int Replays){
+	return EngineMixer::PlayMusic(Music,Replays);
 }
 
 /*! \brief Plays music track

@@ -518,6 +518,12 @@ void EngineBase::Paint(SDL_Surface *Surface,VN_LAYERS Toplayer){
     SDL_SetRenderDrawColor(EDLRenderer,0,0,0,255);
     SDL_RenderClear(EDLRenderer);
     EDLrendererTex->setAsRenderTarget();
+    // the compose target is a persistent texture and the widgets
+    // blend onto it, so whatever it still holds from the previous frame
+    // shines through every transparent pixel (dropped background layer,
+    // cleared text window). The PC compositor starts each frame from
+    // black - do the same before the full-scene paint
+    SDL_RenderClear(EDLRenderer);
     renderer->Render(Toplayer);
 
     SDL_Surface *tsurface=SDL_CreateRGBSurface(SDL_SWSURFACE,Surface->w,Surface->h,32,
@@ -563,6 +569,14 @@ void EngineBase::render(){
 			SDL_SetRenderDrawColor(EDLRenderer,0,0,0,255);
 			SDL_RenderClear(EDLRenderer);
 			EDLrendererTex->setAsRenderTarget();
+			// see Paint() - the widget pass repaints the whole
+			// scene and must start from a black target (stale target
+			// pixels kept the retired title menu and the prompt text
+			// on screen under the new frame). Animations blend onto
+			// the frame that is already there and keep the old way
+			if(!animations->GetWidgetCount()){
+				SDL_RenderClear(EDLRenderer);
+			}
 			renderer->Update();
 			SDL_SetRenderTarget( EDLRenderer, NULL );
             EDLrendererTex->render(0, 0);

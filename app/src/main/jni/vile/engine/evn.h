@@ -110,8 +110,11 @@ class EngineVN : public EngineVideo {
 		virtual bool PlayVideo(RWops *Video);
 		virtual bool QueueVideo(uString Name);
 		virtual bool QueueVideo(RWops *Video);
-		virtual bool PlayMusic(uString Name);
-		virtual bool PlayMusic(RWops *Music);
+		//!< Replays threads the Will OP21 loop byte into the mixer;
+		//!< -1 (the default) loops forever and keeps every other
+		//!< engine family at its historic behavior
+		virtual bool PlayMusic(uString Name,int Replays=-1);
+		virtual bool PlayMusic(RWops *Music,int Replays=-1);
 		virtual bool PlayTrack(int Track);
 		virtual bool QueueMusic(uString Name);
 		virtual bool QueueMusic(RWops *Music);
