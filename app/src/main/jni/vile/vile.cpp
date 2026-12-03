@@ -1127,32 +1127,79 @@ void ViLE::RunEngine(EngineVN *engine){
         if(getenv("IKURADROID_AUTODRIVE")){
                 static SDL_Thread *autodrive_thread=SDL_CreateThread(
                                 [](void*data)->int{
-                                        SDL_Delay(3000);
-                                        // Title menu: click the first menu
-                                        // spot ("New Game", IH region 0)
+                                SDL_Delay(3000);
+                                // Click plan: with
+                                // IKURADROID_AUTODRIVE_CLICK set to
+                                // "x,y x,y ..." only those spots are
+                                // tapped (300 mS apart, round-robin,
+                                // nothing else) - headless runs can aim
+                                // at one specific menu zone. Without it
+                                // the historic hardcoded plan below runs
+                                // unchanged.
+                                int plan[64][2];
+                                int plan_n=0;
+                                const char *clicks=getenv("IKURADROID_AUTODRIVE_CLICK");
+                                if(clicks && clicks[0]){
+                                        const char *p=clicks;
+                                        while(*p && plan_n<64){
+                                                int x=-1,y=-1,used=0;
+                                                if(sscanf(p,"%d,%d%n",&x,&y,&used)>=2 && x>=0 && y>=0){
+                                                        plan[plan_n][0]=x;
+                                                        plan[plan_n][1]=y;
+                                                        plan_n++;
+                                                }
+                                                while(*p && *p!=' ')p++;
+                                                while(*p==' ')p++;
+                                        }
+                                }
+                                if(plan_n){
                                         SDL_Event down,up;
-                                        SDL_zero(down);
-                                        SDL_zero(up);
-                                        down.type=SDL_MOUSEBUTTONDOWN;
-                                        down.button.button=SDL_BUTTON_LEFT;
-                                        down.button.x=567;
-                                        down.button.y=283;
-                                        down.button.state=SDL_PRESSED;
-                                        down.button.clicks=1;
-                                        SDL_PushEvent(&down);
-                                        up.type=SDL_MOUSEBUTTONUP;
-                                        up.button.button=SDL_BUTTON_LEFT;
-                                        up.button.x=567;
-                                        up.button.y=283;
-                                        up.button.state=SDL_RELEASED;
-                                        up.button.clicks=1;
-                                        SDL_PushEvent(&up);
-                                        // Alternate clicks: title spot
-                                        // ("New Game", skip demo), choice
-                                        // item 0, item 1, background
-                                        SDL_Delay(2000);
-                                        int spots[][2]={{567,283},{567,283},{567,283},{567,283},{567,283},{567,283},{320,194},{320,278},{400,240}};
-                                        int i=0;
+                                        for(int n=0;n<2000;n++){
+                                                SDL_Delay(300);
+                                                SDL_zero(down);
+                                                SDL_zero(up);
+                                                down.type=SDL_MOUSEBUTTONDOWN;
+                                                down.button.button=SDL_BUTTON_LEFT;
+                                                down.button.x=plan[n%plan_n][0];
+                                                down.button.y=plan[n%plan_n][1];
+                                                down.button.state=SDL_PRESSED;
+                                                down.button.clicks=1;
+                                                SDL_PushEvent(&down);
+                                                up.type=SDL_MOUSEBUTTONUP;
+                                                up.button.button=SDL_BUTTON_LEFT;
+                                                up.button.x=plan[n%plan_n][0];
+                                                up.button.y=plan[n%plan_n][1];
+                                                up.button.state=SDL_RELEASED;
+                                                up.button.clicks=1;
+                                                SDL_PushEvent(&up);
+                                        }
+                                        return 0;
+                                }
+                                // Title menu: click the first menu
+                                // spot ("New Game", IH region 0)
+                                SDL_Event down,up;
+                                SDL_zero(down);
+                                SDL_zero(up);
+                                down.type=SDL_MOUSEBUTTONDOWN;
+                                down.button.button=SDL_BUTTON_LEFT;
+                                down.button.x=567;
+                                down.button.y=283;
+                                down.button.state=SDL_PRESSED;
+                                down.button.clicks=1;
+                                SDL_PushEvent(&down);
+                                up.type=SDL_MOUSEBUTTONUP;
+                                up.button.button=SDL_BUTTON_LEFT;
+                                up.button.x=567;
+                                up.button.y=283;
+                                up.button.state=SDL_RELEASED;
+                                up.button.clicks=1;
+                                SDL_PushEvent(&up);
+                                // Alternate clicks: title spot
+                                // ("New Game", skip demo), choice
+                                // item 0, item 1, background
+                                SDL_Delay(2000);
+                                int spots[][2]={{567,283},{567,283},{567,283},{567,283},{567,283},{567,283},{320,194},{320,278},{400,240}};
+                                int i=0;
                                         for(int n=0;n<2000;n++){
                                                 SDL_Delay(250);
                                                 SDL_zero(down);

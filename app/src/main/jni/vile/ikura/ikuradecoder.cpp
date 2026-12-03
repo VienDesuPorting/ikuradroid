@@ -374,6 +374,14 @@ bool IkuraDecoder::EventGameProcess(){
 	bool r=true;
 
 	if(parser.GetOpcode(&c,&b,&l)){
+#ifdef IKURADROID_AUTODRIVE
+		// TEMPORARY test hook: follow the executed opcodes while
+		// tracing a headless run (IKURADROID_TRACE keeps the flood
+		// opt-in; without it this costs one getenv per opcode).
+		if(getenv("IKURADROID_TRACE")){
+			LogError("TRACE OP %02X len=%u",c,l);
+		}
+#endif
    // if(!keyctrl()){
 		switch(c){
 			case IOP_CALC:			r=iop_calc(b,l);		/*LogError("iop_calc(%s,%d)",b,l);*/		break;
