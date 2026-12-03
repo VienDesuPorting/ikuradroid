@@ -209,8 +209,8 @@ static Uint32 plm_ring_drain(PLM_RING *ring){
  *  The time-based targets (hwstartb ramped up to hwmaxb) are floors
  *  only. The hook drains the ring one device chunk per audio pass, and
  *  a mark below that quantum lets every drain slam the loop from
- *  topped-up straight past starved: with 32768-sample chunks a single
- *  pass takes ~743 ms of stereo, and the picture then moves in exactly
+ *  topped-up straight past starved: with 16384-sample chunks a single
+ *  pass takes ~372 ms of stereo, and the picture then moves in exactly
  *  such jerks. So low stays at least two chunks, and high at least one
  *  full chunk above low - the fill phase then covers a whole drain
  *  period and the decode runs continuously at wall pace. NULL outputs
