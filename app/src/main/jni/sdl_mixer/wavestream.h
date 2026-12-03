@@ -37,7 +37,9 @@ typedef struct {
     SDL_AudioSpec spec;
     Sint64 start;
     Sint64 stop;
-    SDL_AudioCVT cvt;
+    SDL_AudioStream *astream;  /* stateful converter, seamless across chunks */
+    Uint8 *convbuf;            /* scratch for one pull of converted samples */
+    int convlen;               /* size of convbuf, in bytes */
     int numloops;
     WAVLoopPoint *loops;
     Uint8 *memory;      /* decoded PCM buffer for compressed WAV formats */

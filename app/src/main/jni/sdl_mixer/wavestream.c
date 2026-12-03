@@ -226,9 +226,23 @@ WAVStream *WAVStream_LoadSong_RW(SDL_RWops *src, int freesrc)
             WAVStream_FreeSong(wave);
             return(NULL);
         }
-        SDL_BuildAudioCVT(&wave->cvt,
-            wave->spec.format, wave->spec.channels, wave->spec.freq,
-            mixer.format, mixer.channels, mixer.freq);
+        /* Convert through a stateful stream, not the per-chunk
+           SDL_AudioCVT: one SDL_ConvertAudio call per device chunk
+           reset the resampler filter at every chunk boundary and
+           clicked once per chunk period. The stream carries the
+           conversion state across chunk boundaries, the way
+           SDL_mixer 2.6+ streams WAV music. */
+        if (wave->spec.format != mixer.format ||
+            wave->spec.channels != mixer.channels ||
+            wave->spec.freq != mixer.freq) {
+            wave->astream = SDL_NewAudioStream(
+                wave->spec.format, wave->spec.channels, wave->spec.freq,
+                mixer.format, mixer.channels, mixer.freq);
+            if (!wave->astream) {
+                WAVStream_FreeSong(wave);
+                return NULL;
+            }
+        }
     } else {
         SDL_OutOfMemory();
         return(NULL);
@@ -277,39 +291,67 @@ static int PlaySome(Uint8 *stream, int len)
         loop = NULL;
     }
 
-    if (music->cvt.needed) {
-        int original_len;
-
-        original_len = (int)((double)len/music->cvt.len_ratio);
-        if (music->cvt.len != original_len) {
-            int worksize;
-            if (music->cvt.buf != NULL) {
-                SDL_free(music->cvt.buf);
+    if (music->astream) {
+        /* Feed the stateful stream from the file and pull converted
+           samples until the chunk is filled; the resampler state
+           carries across chunk boundaries, so no per-chunk seam. */
+        int need = len;
+        Uint8 data[8192];
+        while (len > 0) {
+            int avail = SDL_AudioStreamAvailable(music->astream);
+            if (avail < 0) {
+                break;
             }
-            worksize = original_len*music->cvt.len_mult;
-            music->cvt.buf=(Uint8 *)SDL_malloc(worksize);
-            if (music->cvt.buf == NULL) {
-                return 0;
+            if (avail == 0) {
+                Sint64 remain = stop - SDL_RWtell(music->src);
+                int read;
+                if (remain <= 0) {
+                    if (loop && SDL_RWtell(music->src) >= stop) {
+                        if (loop->current_play_count == 1) {
+                            loop->active = SDL_FALSE;
+                        } else {
+                            if (loop->current_play_count > 0) {
+                                --loop->current_play_count;
+                            }
+                            SDL_RWseek(music->src, loop_start, RW_SEEK_SET);
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if (remain > (Sint64)sizeof(data)) {
+                    remain = (Sint64)sizeof(data);
+                }
+                read = (int)SDL_RWread(music->src, data, 1, (int)remain);
+                if (read <= 0) {
+                    break;
+                }
+                if (SDL_AudioStreamPut(music->astream, data, read) < 0) {
+                    break;
+                }
+                continue;
             }
-            music->cvt.len = original_len;
+            if (avail > len) {
+                avail = len;
+            }
+            if (music->convlen < avail) {
+                SDL_free(music->convbuf);
+                music->convbuf = (Uint8 *)SDL_malloc(avail);
+                if (!music->convbuf) {
+                    music->convlen = 0;
+                    break;
+                }
+                music->convlen = avail;
+            }
+            avail = SDL_AudioStreamGet(music->astream, music->convbuf, avail);
+            if (avail <= 0) {
+                break;
+            }
+            SDL_MixAudio(stream, music->convbuf, avail, wavestream_volume);
+            stream += avail;
+            len -= avail;
         }
-        if ((stop - pos) < original_len) {
-            original_len = (int)(stop - pos);
-        }
-        original_len = SDL_RWread(music->src, music->cvt.buf, 1, original_len);
-        /* At least at the time of writing, SDL_ConvertAudio()
-           does byte-order swapping starting at the end of the
-           buffer. Thus, if we are reading 16-bit samples, we
-           had better make damn sure that we get an even
-           number of bytes, or we'll get garbage.
-         */
-        if ((music->cvt.src_format & 0x0010) && (original_len & 1)) {
-            original_len--;
-        }
-        music->cvt.len = original_len;
-        SDL_ConvertAudio(&music->cvt);
-        SDL_MixAudio(stream, music->cvt.buf, music->cvt.len_cvt, wavestream_volume);
-        consumed = music->cvt.len_cvt;
+        return need - len;
     } else {
         Uint8 *data;
         if ((stop - pos) < len) {
@@ -367,8 +409,11 @@ void WAVStream_FreeSong(WAVStream *wave)
         if (wave->loops) {
             SDL_free(wave->loops);
         }
-        if (wave->cvt.buf) {
-            SDL_free(wave->cvt.buf);
+        if (wave->astream) {
+            SDL_FreeAudioStream(wave->astream);
+        }
+        if (wave->convbuf) {
+            SDL_free(wave->convbuf);
         }
         if (wave->memory) {
             SDL_free(wave->memory);
