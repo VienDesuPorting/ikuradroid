@@ -27,6 +27,7 @@
 */
 
 #include "SDL_audio.h"
+#include "SDL_timer.h"
 #include "../SDL_audio_c.h"
 #include "../../core/android/SDL_android.h"
 #include "SDL_openslES.h"
@@ -630,8 +631,29 @@ static void openslES_PlayDevice(_THIS)
 {
     struct SDL_PrivateAudioData *audiodata = this->hidden;
     SLresult result;
+    Uint32 now = SDL_GetTicks();
 
     LOGV("======openslES_PlayDevice()======");
+
+    /* A healthy feeder enqueues one buffer every period, and the queue
+       holds NUM_BUFFERS of them: a feed gap that eats most of the
+       queue means the OpenSL side starved and the speakers clicked.
+       Log the stall the ears hear - one line per ten seconds plus a
+       running count. Gaps beyond five seconds span an app pause, not
+       a stall, so they only restart the clock. */
+    if (audiodata->last_enqueue) {
+        Uint32 period = this->spec.samples * 1000 / this->spec.freq;
+        Uint32 gap = now - audiodata->last_enqueue;
+        if (gap < 5000 && gap > period * (NUM_BUFFERS - 1) + period / 2) {
+            audiodata->gap_count++;
+            if (!audiodata->gap_log || now - audiodata->gap_log > 10000) {
+                LOGE("OpenSL feed gap %u mS (#%u): audio queue likely starved",
+                     gap, audiodata->gap_count);
+                audiodata->gap_log = now;
+            }
+        }
+    }
+    audiodata->last_enqueue = now;
 
     /* Queue it up */
     result = (*bqPlayerBufferQueue)->Enqueue(bqPlayerBufferQueue, audiodata->pmixbuff[audiodata->next_buffer], this->spec.size);
