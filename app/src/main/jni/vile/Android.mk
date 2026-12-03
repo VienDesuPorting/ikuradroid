@@ -68,7 +68,7 @@ LOCAL_SRC_FILES := \
 # lookup, which the static linker never sees - a plain archive link
 # drops that member and Java throws UnsatisfiedLinkError at probe time.
 LOCAL_WHOLE_STATIC_LIBRARIES := nscr
-LOCAL_STATIC_LIBRARIES := SDL2 SDL2_image SDL2_ttf SDL2_gfx SDL2_mixer
+LOCAL_STATIC_LIBRARIES := xbrz SDL2 SDL2_image SDL2_ttf SDL2_gfx SDL2_mixer
 LOCAL_LDLIBS := -ldl -llog -lz -lGLESv1_CM -lGLESv2
 LOCAL_CFLAGS := -DVILE_ARCH_LINUX
 

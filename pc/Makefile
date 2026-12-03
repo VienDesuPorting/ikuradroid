@@ -59,9 +59,10 @@ VILE  := $(ROOT)/app/src/main/jni/vile
 BUILD := build
 
 # Source directories: must mirror Android.mk exactly (minus media/hh and
-# external/hq*, which the Android build does not compile either).
+# external/hq*, which the Android build does not compile either;
+# external/xbrz is compiled on both sides).
 DIRS := . common crowd crowd/tokimeki crowd/xchange1 crowd/xchange3 \
-        cware cware/dividead dialogs engine \
+        cware cware/dividead external/xbrz dialogs engine \
         ikura ikura/catgirl ikura/Heartdr ikura/virgin ikura/crescendo \
         ikura/hitomi ikura/idols ikura/kana ikura/kanaoka ikura/sagara \
         ikura/snow jast media res res/archives res/converters testing \
@@ -161,6 +162,15 @@ $(BUILD)/vile-pc: $(OBJS)
 $(BUILD)/obj/nscr/%.o: $(VILE)/nscr/%.cpp
 >mkdir -p $(dir $@)
 >$(CXX) $(NSCRXXFLAGS) -c $< -o $@
+
+# xBRZ 1.9 needs C++17 (std::clamp, generic lambdas); the 2015-era
+# engine core stays on the gnu++11 of ALLFLAGS. Same shorter-stem
+# trick as the ONScripter rule above.
+XBRZXXFLAGS := -std=gnu++17 -DVILE_ARCH_LINUX -fno-strict-aliasing \
+               $(DEPFLAGS) $(CXXFLAGS) $(INC) $(SDL_CFLAGS)
+$(BUILD)/obj/external/xbrz/%.o: $(VILE)/external/xbrz/%.cpp
+>mkdir -p $(dir $@)
+>$(CXX) $(XBRZXXFLAGS) -c $< -o $@
 
 $(BUILD)/obj/nscr/bzip2/%.o: $(VILE)/nscr/bzip2/%.c
 >mkdir -p $(dir $@)
