@@ -907,6 +907,14 @@ bool EngineWill::EventGameProcess(){
 		Uint8 opcode=GETBYTE(script->buffer+script->index);
 		script->index++;
 //LogTest("PROCESS: 0x%02X",opcode);
+#ifdef IKURADROID_AUTODRIVE
+		// TEMPORARY test hook: follow the executed opcodes while
+		// tracing a headless run (IKURADROID_TRACE keeps the flood
+		// opt-in; without it this costs one getenv per opcode).
+		if(getenv("IKURADROID_TRACE")){
+			LogTest("TRACE OP %02X idx=%08X",opcode,script->index);
+		}
+#endif
 		// Flow opcodes
 		if(opcode==0x01)			retval=OP01();
 		else if(opcode==0x02)		retval=OP02();
@@ -1273,8 +1281,34 @@ bool EngineWill::OP03(){
  *  OP51 clickvars and never reaches this record, so consume
  *  nothing and continue.
  */
+/*! \brief Quit the game once the transition is over (OP04)
+ *
+ *  PC ground truth (Maid.exe opcode_dispatch case 4, IDA pseudocode):
+ *  the record stays pending while a transition is in flight and, once
+ *  it is over, posts WM_CLOSE - the game's own quit. It is the exit
+ *  branch closer: "47 00 00, 4A 1A 00, 04 01" = detach the background,
+ *  fade 1040mS, quit after the fade. The new-game branch carries no
+ *  OP04 at all (its own transit runs straight into 89/22/07), and the
+ *  records packed after this one are dead code the original never
+ *  reaches. The port runs SetTransit synchronously to its end, so the
+ *  transit is already over by the time this record executes: go
+ *  straight for the shutdown, the same dialog the ikura ED opcode
+ *  funnels into (Android: straight quit, hosts: the StdHalt confirm).
+ *
+ *  The historic stub consumed nothing and quit nowhere, so the exit
+ *  button faded the screen and then walked the operand bytes as code
+ *  back into the menu setup - the menu re-armed instead of leaving.
+ *  The original never runs another record after this one (WM_CLOSE
+ *  kills the process), so the script is ended here: the bytes packed
+ *  behind the record are dead code the dispatcher must not walk while
+ *  the shutdown is in flight. Hosts keep the StdHalt confirm; its
+ *  cancel leaves the ended script idle - the desktop stand is a
+ *  development tool, the device skips the dialog entirely.
+ */
 bool EngineWill::OP04(){
-	return false;
+	script->index=script->length;
+	EventGameDialog(VD_SHUTDOWN);
+	return true;
 }
 
 /*! \brief Wait for the OP0B timer (OP05)
@@ -2051,8 +2085,8 @@ bool EngineWill::OP43(){
  *  to the character cell, not the screen. On-screen placement is
  *  applied at the final display blit: the PC original centers the
  *  standing sprite horizontally (MARI_C 368px wide sits at x=136 on
- *  the 640px stage, head flush to the top; VLM-measured off the
- *  reference captures: figure spans ~20%..80% of the width).
+ *  the 640px stage, head flush to the top; measured off the
+ *  reference captures: the figure spans ~20%..80% of the width).
  */
 void EngineWill::ComposeSpriteFrame(int Frame){
 	if(!anim_data || !anim_data->frames || !anim_data->frames[0]){
@@ -3255,6 +3289,63 @@ bool EngineWill::OP51(){
 	state=WILLSTATE_GUI;
 	LogTest("Will GUI: waiting clicks (click=var%d, kind=var%d)",
 				flag_click,flag_kind);
+#ifdef IKURADROID_AUTODRIVE
+	// TEMPORARY test hook: print the click-zone map of the armed table
+	// so headless runs can aim the synthetic clicks (the table is an
+	// image whose byte at a point is the zone id a click there reports).
+	// One pass, one line per zone. The armed script's buffer is dumped
+	// alongside, so the runtime bytes can be decoded offline.
+	if(getenv("IKURADROID_AUTODRIVE") && table_data && table_data->surface){
+		{
+			char fn[256];
+			snprintf(fn,sizeof(fn),"scriptdump_%s.bin",script->name.c_str());
+			FILE *f=fopen(fn,"wb");
+			if(f){
+				fwrite(script->buffer,1,script->length,f);
+				fclose(f);
+			}
+		}
+		SDL_Surface *s=table_data->surface;
+		int minx[256],miny[256],maxx[256],maxy[256];
+		long cnt[256];
+		for(int i=0;i<256;i++){
+			minx[i]=miny[i]=maxx[i]=maxy[i]=-1;
+			cnt[i]=0;
+		}
+		if(SDL_MUSTLOCK(s)){
+			SDL_LockSurface(s);
+		}
+		for(int y=0;y<s->h;y++){
+			Uint8 *row=static_cast<Uint8*>(s->pixels)+y*s->pitch;
+			for(int x=0;x<s->w;x++){
+				int zone=row[x*s->format->BytesPerPixel];
+				if(zone){
+					if(cnt[zone]==0){
+						minx[zone]=maxx[zone]=x;
+						miny[zone]=maxy[zone]=y;
+					}
+					else{
+						if(x<minx[zone])minx[zone]=x;
+						if(x>maxx[zone])maxx[zone]=x;
+						if(y<miny[zone])miny[zone]=y;
+						if(y>maxy[zone])maxy[zone]=y;
+					}
+					cnt[zone]++;
+				}
+			}
+		}
+		if(SDL_MUSTLOCK(s)){
+			SDL_UnlockSurface(s);
+		}
+		for(int i=1;i<256;i++){
+			if(cnt[i]){
+				LogTest("Will GUI zone map: id=%d rect=(%d,%d)-(%d,%d) px=%ld center=(%d,%d)",
+					i,minx[i],miny[i],maxx[i],maxy[i],cnt[i],
+					(minx[i]+maxx[i])/2,(miny[i]+maxy[i])/2);
+			}
+		}
+	}
+#endif
 	script->index+=5;
 	return true;
 }
