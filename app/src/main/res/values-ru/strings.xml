@@ -44,7 +44,7 @@
     <string name="menu_engines">Движки</string>
     <string name="dir_change">Добавить папку с новеллами</string>
     <string name="sharpness_label">Чёткость картинки</string>
-    <string name="sharpness_on">HQ2x (экспериментально)</string>
+    <string name="sharpness_on">xBRZ (экспериментально)</string>
     <string name="sharpness_off">Выкл</string>
     <string name="settings_apply_hint">Изменение применится при следующем запуске игры</string>
 

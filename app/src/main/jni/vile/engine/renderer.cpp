@@ -60,7 +60,18 @@ void Renderer::UpdateResolution()
     // fullscreen, which made SDL_SetWindowSize a no-op there.
     // Scaling to the physical screen is done by
     // SDL_RenderSetLogicalSize above (letterboxed, aspect kept).
-    SDL_SetWindowSize(window, width, height);
+    bool shrink_to_game=true;
+#ifdef IKURADROID_AUTODRIVE
+    // Headless test builds can keep the --size window instead, so
+    // the post-compose upscaler has a viewport larger than the game
+    // frame to scale into (see EngineBase::RefreshUpscaleFrame)
+    if(getenv("IKURADROID_UPSCALE_TEST")){
+        shrink_to_game=false;
+    }
+#endif
+    if(shrink_to_game){
+        SDL_SetWindowSize(window, width, height);
+    }
 #endif
     printf( "game_width %d game_height %d\n", width, height );
 }

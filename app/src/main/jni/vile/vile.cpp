@@ -343,9 +343,16 @@ int main(int argc,char **argv){
 		else if(!strcmp(argv[i],"--upscale") && i+1<argc){
 			// Select the software upscaler for the game frame
 			uString arg=argv[++i];
-			if(arg=="hq2x"){
+			if(arg=="xbrz"){
 				Cfg::Video::Upscaler=arg;
 				VILE_STAGE("Upscaler: %s",arg.c_str());
+			}
+			else if(arg=="hq2x"){
+				// The historic toggle: the HQ2x chain of ViLE 0.4.x
+				// (VILE_FEATURE_SCALER) never made it into the SDL2
+				// presentation, so the name stays a no-op; xbrz is
+				// the live kernel
+				LogError("Upscaler: hq2x is not wired in the SDL2 presenter; use xbrz");
 			}
 			else{
 				LogError("Invalid upscaler: %s",argv[i]);

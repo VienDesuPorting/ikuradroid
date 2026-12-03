@@ -218,8 +218,10 @@ public class MainActivity extends AppCompatActivity
                 intent.putExtra("fpath", game.getParent());
                 // The sharpness option rides along only when set; off
                 // stays the engine default (no --upscale argument).
-                if (getSharpnessHqx()) {
-                        intent.putExtra("upscale", "hq2x");
+                // xBRZ is the experimental post-compose upscaler; the
+                // historic hq2x name was never wired into the engine.
+                if (getSharpnessUpscale()) {
+                        intent.putExtra("upscale", "xbrz");
                 }
                 startActivity(intent);
         }
@@ -1312,8 +1314,8 @@ public class MainActivity extends AppCompatActivity
                                 .findViewById(R.id.settings_items);
 
                 // The one option so far: the software upscaler for the
-                // game frame (HQ2x). A tap flips it; the sheet stays
-                // open so the new state shows on the row itself.
+                // game frame (xBRZ, experimental). A tap flips it; the
+                // sheet stays open so the new state shows on the row.
                 View row = LayoutInflater.from(this)
                                 .inflate(R.layout.sheet_settings_item, items, false);
                 ((ImageView) row.findViewById(R.id.settings_icon))
@@ -1326,7 +1328,7 @@ public class MainActivity extends AppCompatActivity
                 row.setOnClickListener(new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                                setSharpnessHqx(!getSharpnessHqx());
+                                setSharpnessUpscale(!getSharpnessUpscale());
                                 updateSharpnessRow(sub);
                         }
                 });
@@ -1338,7 +1340,7 @@ public class MainActivity extends AppCompatActivity
 
         /** Reflects the sharpness pref on the settings row subtitle. */
         private void updateSharpnessRow(TextView sub) {
-                sub.setText(getSharpnessHqx()
+                sub.setText(getSharpnessUpscale()
                                 ? R.string.sharpness_on : R.string.sharpness_off);
         }
 
@@ -1346,12 +1348,12 @@ public class MainActivity extends AppCompatActivity
         private static final String PREFS_SETTINGS = "settings";
         private static final String KEY_SHARPNESS = "sharpness";
 
-        private boolean getSharpnessHqx() {
+        private boolean getSharpnessUpscale() {
                 return getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
                                 .getBoolean(KEY_SHARPNESS, false);
         }
 
-        private void setSharpnessHqx(boolean on) {
+        private void setSharpnessUpscale(boolean on) {
                 getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
                                 .edit().putBoolean(KEY_SHARPNESS, on).apply();
         }

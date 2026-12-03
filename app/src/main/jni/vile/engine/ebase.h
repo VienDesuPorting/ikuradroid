@@ -114,8 +114,21 @@ class EngineBase {
 		SDL_Rect transition_rect;		//!< Limit transition to a rect
 		int transition_time;			//!< Time to spend on transiton
         SDL_Window* window;
+		// Post-compose software upscaler (xBRZ, experimental): after the
+		// widget pass has composed the frame into EDLrendererTex the
+		// frame is read back, scaled to an integer multiple of the game
+		// resolution and presented through its own streaming texture,
+		// so the GPU only fits the pre-scaled picture instead of
+		// stretching the native frame. Armed at startup by --upscale
+		// xbrz; see RefreshUpscaleFrame.
+		bool upscale_active;			//!< True when the pass is armed
+		int upscale_factor;				//!< Current integer factor, 2-6
+		SDL_Texture *upscale_texture;	//!< Frame-sized streaming texture
+		SDL_Surface *upscale_frame;		//!< Scratch: read back native frame
+		SDL_Surface *upscale_scaled;	//!< Scratch: scaled frame
 		// Helper
 		void ScaledPaint(SDL_Surface *In,SDL_Surface *Out,SDL_Rect *Clip);
+		bool RefreshUpscaleFrame();
 	public:
 		// Contructorset
 		EngineBase(int Width,int Height);

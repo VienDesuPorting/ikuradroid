@@ -966,6 +966,53 @@ void EDL_ScaleHQ4X(SDL_Surface *src,SDL_Surface *dst){
 }
 #endif
 
+/*! \brief Upscales a surface to an exact integer multiple with xBRZ
+ *  \param Src Source surface (any format; converted internally)
+ *  \param Dst Destination surface - must be exactly factor times the
+ *             source size and 32-bit ARGB (0xAARRGGBB)
+ *  \param Factor Integer scale factor, 2 through 6
+ *
+ *  xBRZ works on tightly packed 32-bit rows, and SDL 32-bit surfaces
+ *  always have a 4-byte-aligned pitch, which equals 4*width for them,
+ *  so the pixel buffers feed the kernel directly. The kernel reads
+ *  0xAARRGGBB words (BGRA bytes in memory), which is exactly
+ *  SDL_PIXELFORMAT_ARGB8888.
+ */
+void EDL_ScaleXBRZ(SDL_Surface *src,SDL_Surface *dst,int factor){
+	if(factor<2 || factor>6 || !src || !dst ||
+			dst->w!=src->w*factor || dst->h!=src->h*factor){
+		LogError("xBRZ: invalid request (%dx%d -> %dx%d, factor %d)",
+				src?src->w:0,src?src->h:0,dst?dst->w:0,dst?dst->h:0,factor);
+		return;
+	}
+
+	// The kernel eats 0xAARRGGBB words - normalize the source once
+	SDL_Surface *tmpsrc=SDL_ConvertSurfaceFormat(src,SDL_PIXELFORMAT_ARGB8888,0);
+	if(!tmpsrc){
+		LogError("xBRZ: source conversion failed: %s",SDL_GetError());
+		return;
+	}
+
+	if(SDL_MUSTLOCK(tmpsrc)){
+		SDL_LockSurface(tmpsrc);
+	}
+	if(SDL_MUSTLOCK(dst)){
+		SDL_LockSurface(dst);
+	}
+	xbrz::scale((size_t)factor,
+			(const uint32_t*)tmpsrc->pixels,
+			(uint32_t*)dst->pixels,
+			tmpsrc->w,tmpsrc->h,
+			xbrz::ColorFormat::argb);
+	if(SDL_MUSTLOCK(tmpsrc)){
+		SDL_UnlockSurface(tmpsrc);
+	}
+	if(SDL_MUSTLOCK(dst)){
+		SDL_UnlockSurface(dst);
+	}
+	SDL_FreeSurface(tmpsrc);
+}
+
 /*! \brief Resizes one surface to another
  *  \param Src Source surface
  *  \param Dst Destination surface

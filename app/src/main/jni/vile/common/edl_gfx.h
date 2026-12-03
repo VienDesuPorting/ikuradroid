@@ -38,6 +38,12 @@ extern void EDL_ScaleHQ2X(SDL_Surface *src,SDL_Surface *dst);
 extern void EDL_ScaleHQ3X(SDL_Surface *src,SDL_Surface *dst);
 extern void EDL_ScaleHQ4X(SDL_Surface *src,SDL_Surface *dst);
 #endif
+// xBRZ (Zenju, GPLv3, external/xbrz) - the live post-compose upscaler
+// kernel. Unlike the HQ family above it is not tied to the legacy
+// VILE_FEATURE_SCALER chain: the EngineBase presentation path calls it
+// per frame regardless (see EngineBase::RefreshUpscaleFrame).
+#include "../external/xbrz/xbrz.h"
+extern void EDL_ScaleXBRZ(SDL_Surface *src,SDL_Surface *dst,int factor);
 extern SDL_Renderer* EDLRenderer;
 extern TTF_Font *EDLfont;
 extern EDLTexture *EDLrendererTex;

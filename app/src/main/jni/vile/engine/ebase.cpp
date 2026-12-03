@@ -59,6 +59,16 @@ EngineBase::EngineBase(int Width,int Height){
 	SDL_SetRenderTarget( EDLRenderer, NULL );
 
 	mx=400;my=300;
+
+	// Experimental post-compose upscaler (--upscale xbrz): render()
+	// reads the option once here. The factor and the scratch objects
+	// are allocated lazily on the first frame, when the output size
+	// is known.
+	upscale_active=(Cfg::Video::Upscaler=="xbrz");
+	upscale_factor=0;
+	upscale_texture=0;
+	upscale_frame=0;
+	upscale_scaled=0;
 }
 
 /*! \brief Free objects from ram
@@ -67,6 +77,16 @@ EngineBase::~EngineBase(){
 	LogVerbose("Closing managed widgets");
 	delete renderer;
 	delete EDLrendererTex;
+	// Post-compose upscaler scratch
+	if(upscale_texture){
+		SDL_DestroyTexture(upscale_texture);
+	}
+	if(upscale_frame){
+		SDL_FreeSurface(upscale_frame);
+	}
+	if(upscale_scaled){
+		SDL_FreeSurface(upscale_scaled);
+	}
 	widget_head->DestroyGroup();
 	delete widget_head;
 	animations->DestroyGroup();
@@ -578,20 +598,176 @@ void EngineBase::render(){
 				SDL_RenderClear(EDLRenderer);
 			}
 			renderer->Update();
-			SDL_SetRenderTarget( EDLRenderer, NULL );
-            EDLrendererTex->render(0, 0);
+			if(upscale_active && RefreshUpscaleFrame()){
+				// Frame read back, xBRZ-scaled, uploaded and
+				// presented by the pass
+			}
+			else{
+				SDL_SetRenderTarget( EDLRenderer, NULL );
+				EDLrendererTex->render(0, 0);
 
-            SDL_RenderPresent(EDLRenderer);
+				SDL_RenderPresent(EDLRenderer);
+			}
 		}
 	}
 	else
 	{
 		SDL_SetRenderDrawColor(EDLRenderer,0,0,0,255);
 		SDL_RenderClear(EDLRenderer);
-		EDLrendererTex->render(0, 0);
+		// With the upscaler pass running the last upscaled frame
+		// still sits in its streaming texture
+		if(upscale_texture){
+			SDL_RenderCopy(EDLRenderer,upscale_texture,0,0);
+		}
+		else{
+			EDLrendererTex->render(0, 0);
+		}
 		SDL_RenderPresent(EDLRenderer);
 	}
 }
+
+/*! \brief Captures the composed frame and presents an upscaled copy
+ *  \return True when the frame was scaled and presented
+ *
+ *  Runs while EDLrendererTex is still the active render target (the
+ *  caller keeps it targeted): the composed native frame is read back,
+ *  scaled by xBRZ to an integer multiple of the game resolution and
+ *  pushed through a streaming texture of its own, so the GPU-side
+ *  logical-size fit only closes a small gap instead of stretching one
+ *  native pixel over several screen pixels. The factor follows the
+ *  letterbox viewport: when the viewport does not even hold two
+ *  native pixels per game pixel the pass retires itself - a final
+ *  downscale would cost latency for nothing.
+ */
+bool EngineBase::RefreshUpscaleFrame(){
+#ifdef IKURADROID_AUTODRIVE
+	static unsigned int xbrz_frames=0;
+	static unsigned int xbrz_ms=0;
+	unsigned int t0=SDL_GetTicks();
+#endif
+
+	// The letterbox factor: SDL_RenderGetViewport and, with a render
+	// target bound, SDL_GetRendererOutputSize both report the target
+	// (the native game frame), so the letterbox is computed from the
+	// OS window size and the logical size the way
+	// SDL_RenderSetLogicalSize does it (fit, keep aspect). Window
+	// points equal renderer pixels on Android; a scaled desktop DPI
+	// can only underestimate the factor, which stays the safe side.
+	int outw=0,outh=0;
+	if(window){
+		SDL_GetWindowSize(window,&outw,&outh);
+	}
+	int f=0;
+	if(outw>0 && outh>0 && width>0 && height>0){
+		double fit=outw/(double)width;
+		double fith=outh/(double)height;
+		if(fith<fit){
+			fit=fith;
+		}
+		f=(int)fit;
+		if(f>6){
+			f=6;
+		}
+	}
+
+	// No room for an integer upscale: retire the pass for good
+	if(f<2){
+		upscale_active=false;
+		LogError("Upscaler: xBRZ retired (output %dx%d vs game %dx%d)",
+				outw,outh,width,height);
+		return false;
+	}
+
+	// Reallocate the pass objects when the factor changed
+	if(f!=upscale_factor){
+		if(upscale_texture){
+			SDL_DestroyTexture(upscale_texture);
+			upscale_texture=0;
+		}
+		if(upscale_scaled){
+			SDL_FreeSurface(upscale_scaled);
+			upscale_scaled=0;
+		}
+		upscale_factor=f;
+		LogError("Upscaler: xBRZ armed at %dx (%dx%d -> %dx%d)",
+				f,width,height,width*f,height*f);
+	}
+	if(!upscale_texture){
+		upscale_texture=SDL_CreateTexture(EDLRenderer,
+				SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,
+				width*upscale_factor,height*upscale_factor);
+		upscale_frame=SDL_CreateRGBSurfaceWithFormat(0,
+				width,height,32,SDL_PIXELFORMAT_ARGB8888);
+		upscale_scaled=SDL_CreateRGBSurfaceWithFormat(0,
+				width*upscale_factor,height*upscale_factor,32,
+				SDL_PIXELFORMAT_ARGB8888);
+		if(!upscale_texture || !upscale_frame || !upscale_scaled){
+			LogError("Upscaler: allocation failed: %s",SDL_GetError());
+			upscale_active=false;
+			return false;
+		}
+	}
+
+	// Read the composed native frame back (the target is still active)
+	if(SDL_RenderReadPixels(EDLRenderer,0,SDL_PIXELFORMAT_ARGB8888,
+				upscale_frame->pixels,upscale_frame->pitch)!=0){
+		LogError("Upscaler: readback failed: %s",SDL_GetError());
+		return false;
+	}
+
+	// Some GLES backends store the readback bottom-up (see Paint())
+	SDL_Surface *fl=EDL_ReadbackFlipped()?
+		flip_surface(upscale_frame,FLIP_VERTICAL):upscale_frame;
+
+	// The kernel itself
+	EDL_ScaleXBRZ(fl,upscale_scaled,upscale_factor);
+
+#ifdef IKURADROID_AUTODRIVE
+	// Headless evidence: dump the exact pass input and output at the
+	// first (empty startup) and the thirtieth (settled menu) frame
+	if(getenv("IKURADROID_XBRZ_DUMP")){
+		static int nframe=0;
+		++nframe;
+		if(nframe==1 || nframe==2 || nframe==3 || nframe==5 ||
+				nframe==10 || nframe==30){
+			char fb[64];
+			snprintf(fb,sizeof(fb),"xbrz_in_%02d.bmp",nframe);
+			SDL_SaveBMP(fl,fb);
+			snprintf(fb,sizeof(fb),"xbrz_out_%02d.bmp",nframe);
+			SDL_SaveBMP(upscale_scaled,fb);
+			fprintf(stderr,"[xbrz] dumped in/out bitmaps, frame %d\n",nframe);
+		}
+	}
+#endif
+
+	if(fl!=upscale_frame){
+		SDL_FreeSurface(fl);
+	}
+
+	// Upload and present: the logical-size fit only has to close the
+	// small gap between factor*width and the real viewport from here
+	SDL_SetRenderTarget(EDLRenderer,NULL);
+	if(SDL_UpdateTexture(upscale_texture,0,upscale_scaled->pixels,
+				upscale_scaled->pitch)!=0){
+		LogError("Upscaler: upload failed: %s",SDL_GetError());
+		return false;
+	}
+	SDL_RenderCopy(EDLRenderer,upscale_texture,0,0);
+	SDL_RenderPresent(EDLRenderer);
+
+#ifdef IKURADROID_AUTODRIVE
+	// Headless evidence: the average pass cost, readback to upload
+	xbrz_ms+=SDL_GetTicks()-t0;
+	if(++xbrz_frames%100==0){
+		fprintf(stderr,"[xbrz] %u frames, avg %u mS/frame\n",
+				xbrz_frames,xbrz_ms/xbrz_frames);
+		xbrz_frames=0;
+		xbrz_ms=0;
+	}
+#endif
+	return true;
+}
+
 
 /*! \brief Get visible widget at screen coordinate
  *  \param X Coordinate
