@@ -7,8 +7,10 @@ LOCAL_MODULE := SDL2_gfx
 LOCAL_C_INCLUDES := $(LOCAL_PATH)
 LOCAL_EXPORT_C_INCLUDES += $(LOCAL_C_INCLUDES)
 
-LOCAL_SRC_FILES := $(LOCAL_PATH)/$(APP_SUBDIR) \
-	$(subst $(LOCAL_PATH)/,, \
+# Compile the C sources in this directory. APP_SUBDIR is not set by
+# this project; adding LOCAL_PATH/$(APP_SUBDIR) would pass the
+# directory itself to ndk-build as if it were a source file.
+LOCAL_SRC_FILES := $(subst $(LOCAL_PATH)/,, \
 	$(wildcard $(LOCAL_PATH)/*.c))
 
 LOCAL_LDLIBS :=

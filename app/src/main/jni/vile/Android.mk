@@ -1,4 +1,5 @@
 LOCAL_PATH := $(call my-dir)
+VILE_LOCAL_PATH := $(LOCAL_PATH)
 ###########################
 
 include $(CLEAR_VARS)
@@ -74,10 +75,12 @@ LOCAL_CFLAGS := -DVILE_ARCH_LINUX
 
 include $(BUILD_SHARED_LIBRARY)
 
-
+# Both modules live two levels below jni/. all-subdir-makefiles only
+# walks one level, so their module definitions must be included
+# explicitly after the main shared library has been declared.
+include $(VILE_LOCAL_PATH)/external/xbrz/Android.mk
 
 # ONScripter-Droid: the nscr/bzip2 module definitions live
-# in nscr/Android.mk, two levels below jni/. all-subdir-makefiles only
-# walks one level and never reaches them, so include explicitly. Keep
-# this AFTER BUILD_SHARED_LIBRARY: the included file resets LOCAL_PATH.
-include $(LOCAL_PATH)/nscr/Android.mk
+# in nscr/Android.mk, two levels below jni/. Keep this after the
+# main shared library: the included file resets LOCAL_PATH.
+include $(VILE_LOCAL_PATH)/nscr/Android.mk
