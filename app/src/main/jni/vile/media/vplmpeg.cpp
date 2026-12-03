@@ -79,6 +79,7 @@ typedef struct{
         size_t mask;                            //!< capacity-1, for wrap indexing
         size_t read;                            //!< Consumer position
         size_t write;                           //!< Producer position
+        size_t drain;                           //!< Chunk size the hook last served
         SDL_mutex *lock;                        //!< Guards read/write positions
 } PLM_RING;
 
@@ -161,6 +162,7 @@ static void video_music_hook(void *Udata,Uint8 *Stream,int Len){
         SDL_LockMutex(ring->lock);
         size_t used=ring->write-ring->read;
         size_t take=(size_t)Len;
+        ring->drain=(size_t)Len;
         if (take>used){
                 take=used;
         }
@@ -189,6 +191,53 @@ static Uint32 plm_ring_backlog(PLM_RING *ring){
         size_t used=ring->write-ring->read;
         SDL_UnlockMutex(ring->lock);
         return (Uint32)used;
+}
+
+/*! \brief Drain quantum: the chunk size the mixer asks for per pass */
+static Uint32 plm_ring_drain(PLM_RING *ring){
+        if (!ring){
+                return 0;
+        }
+        SDL_LockMutex(ring->lock);
+        Uint32 drain=(Uint32)ring->drain;
+        SDL_UnlockMutex(ring->lock);
+        return drain;
+}
+
+/*! \brief Water marks for the decode loop, in ring bytes
+ *
+ *  The time-based targets (hwstartb ramped up to hwmaxb) are floors
+ *  only. The hook drains the ring one device chunk per audio pass, and
+ *  a mark below that quantum lets every drain slam the loop from
+ *  topped-up straight past starved: with 16384-sample chunks a single
+ *  pass takes ~372 ms of stereo, and the picture then moves in exactly
+ *  such jerks. So low stays at least two chunks, and high at least one
+ *  full chunk above low - the fill phase then covers a whole drain
+ *  period and the decode runs continuously at wall pace. NULL outputs
+ *  are skipped.
+ */
+static void plm_water_marks(PLM_RING *ring,Uint32 hwstartb,Uint32 hwmaxb,
+                Uint32 growth,Uint32 elapsed,Uint32 *low,Uint32 *high){
+        Uint32 quantum=plm_ring_drain(ring);
+        Uint32 l=hwstartb/2;
+        Uint32 h=hwstartb+growth*(elapsed/1000);
+        if (h>hwmaxb){
+                h=hwmaxb;
+        }
+        if (quantum){
+                if (l<2*quantum){
+                        l=2*quantum;
+                }
+                if (h<l+quantum){
+                        h=l+quantum;
+                }
+        }
+        if (low){
+                *low=l;
+        }
+        if (high){
+                *high=h;
+        }
 }
 
 /*! \brief Converts a decoded frame and paints it to the screen */
@@ -353,7 +402,8 @@ bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int Scree
         //   lead_time        200 ms           800 ms
         //   high water start 200 ms           500 ms
         //   high water max   1.0 s            2.5 s
-        // Values interpolate linearly in between.
+        // Values interpolate linearly in between. All marks are floored
+        // by the mixer's drain quantum - see plm_water_marks.
         double leadtime,hwstart,hwmax;
         if (duration<=10.0){
                 leadtime=0.200; hwstart=0.200; hwmax=1.0;
@@ -408,14 +458,22 @@ bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int Scree
 
         // Prebuffer to the initial high water mark before starting, so the
         // first seconds absorb startup jitter without delaying the start.
+        // The target also waits for the hook's first pass: only then does
+        // the quantum-aware mark hold (see plm_water_marks), while the
+        // deadline keeps a dead audio device from hanging the movie on it.
         if (pb.audiook){
-                Uint32 mark=SDL_GetTicks();
-                Uint32 deadline=mark+2500;
-                while (!plm_has_ended(plm) && plm_ring_backlog(pb.ring)<hwstartb
-                                && SDL_GetTicks()<deadline){
+                Uint32 ref=SDL_GetTicks();
+                Uint32 deadline=ref+2500;
+                Uint32 target;
+                plm_water_marks(pb.ring,hwstartb,hwmaxb,growth,0,0,&target);
+                while (!plm_has_ended(plm) && SDL_GetTicks()<deadline
+                                && (plm_ring_backlog(pb.ring)<target
+                                                || !plm_ring_drain(pb.ring))){
+                        plm_water_marks(pb.ring,hwstartb,hwmaxb,growth,0,
+                                        0,&target);
                         Uint32 now=SDL_GetTicks();
-                        double dt=(now-mark)/1000.0;
-                        mark=now;
+                        double dt=(now-ref)/1000.0;
+                        ref=now;
                         if (dt>1.0/30.0) dt=1.0/30.0;
                         plm_decode(plm,dt);
                         SDL_Delay(2);
@@ -436,10 +494,11 @@ bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int Scree
         while (!plm_has_ended(plm)){
                 if (pb.audiook){
                         Uint32 elapsed=SDL_GetTicks()-playstart;
-                        Uint32 high=hwstartb+growth*(elapsed/1000);
-                        if (high>hwmaxb) high=hwmaxb;
+                        Uint32 high;
+                        Uint32 lowwater;
+                        plm_water_marks(pb.ring,hwstartb,hwmaxb,growth,
+                                        elapsed,&lowwater,&high);
                         Uint32 backlog=plm_ring_backlog(pb.ring);
-                        Uint32 lowwater=hwstartb/2;
                         if (backlog<lowwater){
                                 // Decode a bounded burst only: a starved
                                 // ring must never spin the thread blind -
