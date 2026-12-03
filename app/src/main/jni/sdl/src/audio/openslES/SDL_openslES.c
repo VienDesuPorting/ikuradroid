@@ -667,11 +667,40 @@ static int openslES_OpenDevice(_THIS, const char *devname)
 static void openslES_WaitDevice(_THIS)
 {
     struct SDL_PrivateAudioData *audiodata = this->hidden;
+    Uint32 period = this->spec.samples * 1000 / this->spec.freq;
+    Uint32 begin, wait;
 
     LOGV("openslES_WaitDevice()");
 
+    /* The capture path runs its own sem cadence in CaptureFromDevice */
+    if (this->iscapture) {
+        SDL_SemWait(audiodata->playsem);
+        return;
+    }
+
+    begin = SDL_GetTicks();
+
     /* Wait for an audio chunk to finish */
     SDL_SemWait(audiodata->playsem);
+
+    /* A healthy consumer frees one buffer per period, so a wait barely
+       past the period is the steady cadence - the feed-gap log stays
+       silent in that regime because our queue never starves. A wait
+       far past the period instead means the OpenSL consumer thread
+       itself stalled: our queue stayed full (a feed gap this is not)
+       while the much smaller server AudioTrack drained underneath and
+       clicked. Log the stall the ears hear - one line per ten seconds
+       plus a running count; waits beyond five seconds span a device
+       pause, not a stall. */
+    wait = SDL_GetTicks() - begin;
+    if (wait < 5000 && wait > period + 100) {
+        audiodata->stall_count++;
+        if (!audiodata->stall_log || begin - audiodata->stall_log > 10000) {
+            LOGE("OpenSL consumer stall %u mS (#%u): server AudioTrack underrun",
+                 wait - period, audiodata->stall_count);
+            audiodata->stall_log = begin;
+        }
+    }
 }
 
 static void openslES_PlayDevice(_THIS)

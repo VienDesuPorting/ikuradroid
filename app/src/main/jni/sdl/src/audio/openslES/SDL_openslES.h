@@ -28,11 +28,12 @@
 /* Hidden "this" pointer for the audio functions */
 #define _THIS SDL_AudioDevice *this
 
-/* Three queued buffers: with the 16384-sample chunks the SDL audio
-   thread now rides on, a full queue rides out over a second of GC or
-   scheduler stall before an underrun clicks through. Starves beyond
-   that are no longer a buffer-sizing question: PlayDevice measures
-   the feed gaps and logs the stall profile for the logcat. */
+/* Three queued buffers: with the 32768-sample chunks the SDL audio
+   thread now rides on, a full queue rides out over two seconds of GC
+   or scheduler stall before an underrun clicks through. Starves and
+   consumer stalls beyond that are no longer a buffer-sizing question:
+   PlayDevice measures the feed gaps, WaitDevice the consumer stalls,
+   both logging the stall profile for the logcat. */
 #define NUM_BUFFERS 3 /* -- Don't lower this! */
 
 struct SDL_PrivateAudioData
@@ -44,6 +45,8 @@ struct SDL_PrivateAudioData
     Uint32 last_enqueue;             /* Ticks of the previous Enqueue */
     Uint32 gap_log;                  /* Rate limiter for the gap log */
     Uint32 gap_count;                /* Feed gaps ever seen */
+    Uint32 stall_log;                /* Rate limiter for the stall log */
+    Uint32 stall_count;              /* Consumer stalls ever seen */
 };
 
 void openslES_ResumeDevices(void);
