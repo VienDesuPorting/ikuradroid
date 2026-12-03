@@ -100,7 +100,7 @@ JNI   := $(ROOT)/app/src/main/jni
 # runs override it: make NSCR_ANDROID_DEFINE= ... so the SDL mouse
 # branch of runEventLoop becomes live.
 NSCR_ANDROID_DEFINE ?= -DANDROID
-NSCRXXFLAGS := -std=gnu++14 -fpermissive -w -O2 -g \
+NSCRXXFLAGS := -std=gnu++14 -fpermissive -w -O2 -g $(DEPFLAGS) \
        $(NSCREXTRAFLAGS) \
        -I$(NSCR)/onscripter -I$(NSCR)/bzip2 \
        -I$(JNI)/sdl/include -I$(JNI)/sdl_image -I$(JNI)/sdl_mixer \
@@ -134,8 +134,16 @@ endif
 
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g0
+# Header dependency tracking: emit .d files beside the objects and
+# include them below. Without this, editing a class header (ebase.h,
+# renderer.h, ...) left every other TU compiled against the old class
+# layout - the engine then ran with derived-class constructors writing
+# their members over freshly added base-class members, which showed up
+# as new members silently resetting between the constructor and the
+# first frame.
+DEPFLAGS := -MMD -MP
 ALLFLAGS := -std=gnu++11 -DVILE_ARCH_LINUX -fno-strict-aliasing \
-            $(CXXFLAGS) $(INC) $(SDL_CFLAGS)
+            $(DEPFLAGS) $(CXXFLAGS) $(INC) $(SDL_CFLAGS)
 
 .PHONY: all clean run
 all: $(BUILD)/vile-pc
@@ -169,3 +177,6 @@ run: $(BUILD)/vile-pc
 
 clean:
 >rm -rf $(BUILD)
+
+# Header dependencies recorded by DEPFLAGS
+-include $(OBJS:.o=.d)
