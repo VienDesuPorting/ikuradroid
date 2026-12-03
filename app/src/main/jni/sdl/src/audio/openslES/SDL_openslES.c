@@ -406,8 +406,8 @@ static int openslES_CreatePCMPlayer(_THIS)
     SLDataSource audioSrc;
     SLDataSink audioSnk;
     SLDataLocator_OutputMix loc_outmix;
-    const SLInterfaceID ids[2] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_VOLUME };
-    const SLboolean req[2] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_FALSE };
+    const SLInterfaceID ids[3] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_VOLUME, SL_IID_ANDROIDCONFIGURATION };
+    const SLboolean req[3] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_FALSE, SL_BOOLEAN_FALSE };
     SLresult result;
     int i;
 
@@ -511,11 +511,37 @@ static int openslES_CreatePCMPlayer(_THIS)
     audioSnk.pFormat = NULL;
 
     /* create audio player */
-    result = (*engineEngine)->CreateAudioPlayer(engineEngine, &bqPlayerObject, &audioSrc, &audioSnk, 2, ids, req);
+    result = (*engineEngine)->CreateAudioPlayer(engineEngine, &bqPlayerObject, &audioSrc, &audioSnk, 3, ids, req);
     if (SL_RESULT_SUCCESS != result) {
         LOGE("CreateAudioPlayer failed: %d", result);
         goto failed;
     }
+
+    /* Ask for the power-saving audio route before the player realizes.
+       The device log measured the default route granting the AudioTrack
+       a server buffer of barely 60mS (createTrack_l frameCount 2658 at
+       44100): any transient stall of the framework's own AudioTrackThread
+       longer than that clicks through a server-side underrun the
+       app-side queue cannot cushion - the feed gaps stayed at zero
+       while the menu BGM still ticked. The power-saving route trades
+       latency for a deeper server buffer, and the granted mode is
+       logged right after the realize. */
+#ifdef SL_ANDROID_KEY_PERFORMANCE_MODE
+    {
+        SLAndroidConfigurationItf playerConfig;
+        SLuint32 performanceMode = SL_ANDROID_PERFORMANCE_POWER_SAVING;
+
+        result = (*bqPlayerObject)->GetInterface(bqPlayerObject, SL_IID_ANDROIDCONFIGURATION, &playerConfig);
+        if (SL_RESULT_SUCCESS == result) {
+            result = (*playerConfig)->SetConfiguration(playerConfig, SL_ANDROID_KEY_PERFORMANCE_MODE, &performanceMode, sizeof(performanceMode));
+            if (SL_RESULT_SUCCESS != result) {
+                LOGE("SetConfiguration(PERFORMANCE_MODE) failed: %d", result);
+            }
+        } else {
+            LOGE("SL_IID_ANDROIDCONFIGURATION interface get failed: %d", result);
+        }
+    }
+#endif
 
     /* realize the player */
     result = (*bqPlayerObject)->Realize(bqPlayerObject, SL_BOOLEAN_FALSE);
@@ -523,6 +549,27 @@ static int openslES_CreatePCMPlayer(_THIS)
         LOGE("RealizeAudioPlayer failed: %d", result);
         goto failed;
     }
+
+#ifdef SL_ANDROID_KEY_PERFORMANCE_MODE
+    /* The requested mode is advice: the framework grants what it can.
+       Read it back and log it - the AudioTrack createTrack line tells
+       whether the server buffer really deepened. */
+    {
+        SLAndroidConfigurationItf playerConfig;
+        SLuint32 grantedMode = 0;
+        SLuint32 modeSize = sizeof(grantedMode);
+
+        result = (*bqPlayerObject)->GetInterface(bqPlayerObject, SL_IID_ANDROIDCONFIGURATION, &playerConfig);
+        if (SL_RESULT_SUCCESS == result) {
+            result = (*playerConfig)->GetConfiguration(playerConfig, SL_ANDROID_KEY_PERFORMANCE_MODE, &modeSize, &grantedMode);
+            if (SL_RESULT_SUCCESS == result) {
+                LOGI("Audio route: performance mode granted %u (3 = power saving)", grantedMode);
+            } else {
+                LOGE("GetConfiguration(PERFORMANCE_MODE) failed: %d", result);
+            }
+        }
+    }
+#endif
 
     /* get the play interface */
     result = (*bqPlayerObject)->GetInterface(bqPlayerObject, SL_IID_PLAY, &bqPlayerPlay);
