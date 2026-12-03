@@ -51,10 +51,10 @@
 
 extern "C" void waveCallback(int channel);
 
-// 16384 samples (~370mS): matches Cfg::Audio::Buffersize - the Android
-// OpenSL ring runs only a couple of chunks deep and the 4096 one
-// (~93mS) underran on scheduler stalls
-#define DEFAULT_AUDIOBUF 16384
+// 32768 samples (~740mS): matches Cfg::Audio::Buffersize - the
+// three-buffer OpenSL ring now rides ~2.2 seconds of queued-ahead
+// audio against the residual rare scheduler ticks
+#define DEFAULT_AUDIOBUF 32768
 
 #define FONT_FILE "default.ttf"
 #define REGISTRY_FILE "registry.txt"
