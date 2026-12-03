@@ -48,9 +48,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Same raise as DEFAULT_AUDIOBUF in ONScripter.cpp: the Android
-// OpenSL ring underran on the historic 4096-sample chunk
-#define DEFAULT_AUDIOBUF 16384
+// Same value as DEFAULT_AUDIOBUF in ONScripter.cpp: the historic
+// 4096-sample chunk, safe again now the wavestream seam is gone
+#define DEFAULT_AUDIOBUF 4096
 #define AVI_FINISH_EVENT 12345
 
 #define AVIFILE_VERSION 747

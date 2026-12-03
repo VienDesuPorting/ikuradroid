@@ -40,11 +40,11 @@ int Cfg::Display::Flags;//=SDL_HWSURFACE;
 
 // Audio settings
 int Cfg::Audio::Frequency=44100;
-// 16384 samples per buffer (~370mS): the Android OpenSL ring holds
-// only a couple of these chunks, and the historic 4096 (~93mS) left
-// music clicking in LMM/CP and the Ikura GDL titles whenever a GC or
-// scheduler stall outlasted the queued-ahead audio
-int Cfg::Audio::Buffersize=16384;
+// 4096 samples per buffer (~93mS), the historic reserve: the whole
+// 8192..32768 ladder only thinned the wavestream conversion seam,
+// which the stateful converter removed at the root, so the small
+// chunk and its low effect latency are safe again
+int Cfg::Audio::Buffersize=4096;
 int Cfg::Audio::Buffercount=6;
 
 int Cfg::Audio::Channels=2;
@@ -100,7 +100,7 @@ void Cfg::Reset(){
 
 	// Audio settings
 	Cfg::Audio::Frequency=44100;
-	Cfg::Audio::Buffersize=16384;
+	Cfg::Audio::Buffersize=4096;
 	Cfg::Audio::Buffercount=6;
 	Cfg::Audio::Channels=2;
 	Cfg::Audio::CDROM=-1;

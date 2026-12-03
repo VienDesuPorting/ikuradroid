@@ -51,10 +51,10 @@
 
 extern "C" void waveCallback(int channel);
 
-// 16384 samples (~370mS): matches Cfg::Audio::Buffersize - the Android
-// OpenSL ring runs only a couple of chunks deep and the 4096 one
-// (~93mS) underran on scheduler stalls
-#define DEFAULT_AUDIOBUF 16384
+// 4096 samples (~93mS): matches the historic Cfg::Audio::Buffersize -
+// the raise to 16384 only thinned the wavestream conversion seam,
+// since removed at the root by the stateful converter
+#define DEFAULT_AUDIOBUF 4096
 
 #define FONT_FILE "default.ttf"
 #define REGISTRY_FILE "registry.txt"
