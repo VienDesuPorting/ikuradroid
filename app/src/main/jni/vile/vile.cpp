@@ -341,9 +341,9 @@ int main(int argc,char **argv){
 			}
 		}
 		else if(!strcmp(argv[i],"--upscale") && i+1<argc){
-			// Select the software upscaler for the game frame
+			// Select the presentation filter for the composed game frame.
 			uString arg=argv[++i];
-			if(arg=="xbrz"){
+			if(arg=="xbrz" || arg=="bicubic"){
 				Cfg::Video::Upscaler=arg;
 				VILE_STAGE("Upscaler: %s",arg.c_str());
 			}

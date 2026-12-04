@@ -212,16 +212,16 @@ public class MainActivity extends AppCompatActivity
                 }
                 GameFontInstaller.ensureFont(this, game.getAbsolutePath());
                 // The engine contract (sdl_main.c): chdir(fpath + "/" + fname),
-                // saves keep going to the app-private files root
+                // saves keep going to the app-private files root.
                 Intent intent = new Intent(this, org.libsdl.app.SDLActivity.class);
                 intent.putExtra("fname", game.getName());
                 intent.putExtra("fpath", game.getParent());
-                // The sharpness option rides along only when set; off
-                // stays the engine default (no --upscale argument).
-                // xBRZ is the experimental post-compose upscaler; the
-                // historic hq2x name was never wired into the engine.
-                if (getSharpnessUpscale()) {
-                        intent.putExtra("upscale", "xbrz");
+
+                // Linear is SDL's default. Experimental filters are passed
+                // explicitly and take effect on the next game launch.
+                String filter = getScalingFilter();
+                if (!"linear".equals(filter)) {
+                        intent.putExtra("upscale", filter);
                 }
                 startActivity(intent);
         }
@@ -1300,8 +1300,8 @@ public class MainActivity extends AppCompatActivity
         }
 
         // ------------------------------------------------------------------
-        // Settings sheet: engine options. The sharpness row mirrors the
-        // in-game Skip toggle (label + status subtitle, a tap flips it);
+        // Settings sheet: engine options. The scaling filter row shows
+        // the current choice as its subtitle; a tap opens the picker and
         // the option travels to SDL_main as a command line argument and
         // takes effect the next time a game starts.
         // ------------------------------------------------------------------
@@ -1313,49 +1313,95 @@ public class MainActivity extends AppCompatActivity
                 LinearLayout items = (LinearLayout) root
                                 .findViewById(R.id.settings_items);
 
-                // The one option so far: the software upscaler for the
-                // game frame (xBRZ, experimental). A tap flips it; the
-                // sheet stays open so the new state shows on the row.
-                View row = LayoutInflater.from(this)
-                                .inflate(R.layout.sheet_settings_item, items, false);
-                ((ImageView) row.findViewById(R.id.settings_icon))
-                                .setImageResource(R.drawable.ic_menu_settings);
-                ((TextView) row.findViewById(R.id.settings_text))
-                                .setText(R.string.sharpness_label);
-                final TextView sub = (TextView) row.findViewById(R.id.settings_sub);
-                sub.setVisibility(View.VISIBLE);
-                updateSharpnessRow(sub);
-                row.setOnClickListener(new View.OnClickListener() {
+                addSettingsChoiceRow(items, R.string.scaling_filter_label,
+                                getScalingFilterLabel(getScalingFilter()),
+                                new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                                setSharpnessUpscale(!getSharpnessUpscale());
-                                updateSharpnessRow(sub);
+                                showScalingFilterDialog((TextView) v.findViewById(R.id.settings_sub));
                         }
                 });
-                items.addView(row);
 
                 sheet.setContentView(root);
                 sheet.show();
         }
 
-        /** Reflects the sharpness pref on the settings row subtitle. */
-        private void updateSharpnessRow(TextView sub) {
-                sub.setText(getSharpnessUpscale()
-                                ? R.string.sharpness_on : R.string.sharpness_off);
+        private void addSettingsChoiceRow(LinearLayout items, int titleRes,
+                        String subtitle, View.OnClickListener listener) {
+                View row = LayoutInflater.from(this)
+                                .inflate(R.layout.sheet_settings_item, items, false);
+                ((ImageView) row.findViewById(R.id.settings_icon))
+                                .setImageResource(R.drawable.ic_menu_settings);
+                ((TextView) row.findViewById(R.id.settings_text))
+                                .setText(titleRes);
+                TextView sub = (TextView) row.findViewById(R.id.settings_sub);
+                sub.setVisibility(View.VISIBLE);
+                sub.setText(subtitle);
+                row.setOnClickListener(listener);
+                items.addView(row);
         }
 
-        /** Engine options live in their own prefs file. */
+        private void showScalingFilterDialog(final TextView subtitle) {
+                final String[] values = { "linear", "bicubic", "xbrz" };
+                CharSequence[] labels = {
+                                getString(R.string.scaling_filter_linear),
+                                getString(R.string.scaling_filter_bicubic),
+                                getString(R.string.scaling_filter_xbrz)
+                };
+                int selected = 0;
+                String current = getScalingFilter();
+                for (int i = 0; i < values.length; i++) {
+                        if (values[i].equals(current)) {
+                                selected = i;
+                                break;
+                        }
+                }
+                new MaterialAlertDialogBuilder(this)
+                                .setTitle(R.string.scaling_filter_label)
+                                .setSingleChoiceItems(labels, selected,
+                                                new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                                setScalingFilter(values[which]);
+                                                subtitle.setText(getScalingFilterLabel(values[which]));
+                                                dialog.dismiss();
+                                        }
+                                })
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show();
+        }
+
         private static final String PREFS_SETTINGS = "settings";
-        private static final String KEY_SHARPNESS = "sharpness";
+        private static final String KEY_SHARPNESS = "sharpness"; // legacy preference
+        private static final String KEY_SCALING_FILTER = "scaling_filter";
 
-        private boolean getSharpnessUpscale() {
-                return getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
-                                .getBoolean(KEY_SHARPNESS, false);
+        private String getScalingFilter() {
+                android.content.SharedPreferences prefs =
+                                getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE);
+                if (prefs.contains(KEY_SCALING_FILTER)) {
+                        String value = prefs.getString(KEY_SCALING_FILTER, "linear");
+                        return value == null ? "linear" : value;
+                }
+                // Migrate the former on/off xBRZ switch without changing
+                // the user's choice on the first launch after this update.
+                return prefs.getBoolean(KEY_SHARPNESS, false) ? "xbrz" : "linear";
         }
 
-        private void setSharpnessUpscale(boolean on) {
-                getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE)
-                                .edit().putBoolean(KEY_SHARPNESS, on).apply();
+        private void setScalingFilter(String filter) {
+                getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE).edit()
+                                .putString(KEY_SCALING_FILTER, filter)
+                                .remove(KEY_SHARPNESS)
+                                .apply();
+        }
+
+        private String getScalingFilterLabel(String filter) {
+                if ("bicubic".equals(filter)) {
+                        return getString(R.string.scaling_filter_bicubic);
+                }
+                if ("xbrz".equals(filter)) {
+                        return getString(R.string.scaling_filter_xbrz);
+                }
+                return getString(R.string.scaling_filter_linear);
         }
 
         // Returning from the storage settings screen or from a finished

@@ -66,7 +66,7 @@ class Cfg {
 				static bool Enabled;				//!< Wether to load video
 				static bool Overlay;				//!< Use overlayed video
 				static int Framecount;				//!< Frames in buffer
-				static uString Upscaler;		//!< Software upscaler (hq2x; empty = off)
+				static uString Upscaler;				//!< Presentation filter: empty/linear, bicubic or xbrz
 		};
 
 		// Generic system settings

@@ -29,6 +29,7 @@ class EDLTexture
 		void render( SDL_Rect* clipin = NULL, SDL_Rect* clipdest = NULL);
 		int getWidth();
 		int getHeight();
+		SDL_Texture* getSDLTexture() const { return mTexture; }
 
 		bool lockTexture();
 		bool unlockTexture();

@@ -46,6 +46,10 @@
     <string name="sharpness_label">Picture sharpness</string>
     <string name="sharpness_on">xBRZ (experimental)</string>
     <string name="sharpness_off">Off</string>
+    <string name="scaling_filter_label">Scaling Filter</string>
+    <string name="scaling_filter_linear">Linear</string>
+    <string name="scaling_filter_bicubic">Bicubic (experimental)</string>
+    <string name="scaling_filter_xbrz">xBRZ (experimental)</string>
     <string name="settings_apply_hint">Changes take effect the next time a game starts</string>
 
     <!-- Library -->

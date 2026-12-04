@@ -55,6 +55,8 @@
 #include "../dialogs/fatal.h"
 
 // Configuration
+struct BicubicResources;
+
 #define ENGINE_PROCESSTICKS		20		//!< Milliseconds for processing
 #define ENGINE_HIDEMOUSE		2		//!< Hide cursor when using keyboard
 
@@ -114,20 +116,19 @@ class EngineBase {
 		SDL_Rect transition_rect;		//!< Limit transition to a rect
 		int transition_time;			//!< Time to spend on transiton
         SDL_Window* window;
-		// Post-compose software upscaler (xBRZ, experimental): after the
-		// widget pass has composed the frame into EDLrendererTex the
-		// frame is read back, scaled to an integer multiple of the game
-		// resolution and presented through its own streaming texture,
-		// so the GPU only fits the pre-scaled picture instead of
-		// stretching the native frame. Armed at startup by --upscale
-		// xbrz; see RefreshUpscaleFrame.
-		bool upscale_active;			//!< True when the pass is armed
-		int upscale_factor;				//!< Current integer factor, 2-6
-		SDL_Texture *upscale_texture;	//!< Frame-sized streaming texture
-		SDL_Surface *upscale_frame;		//!< Scratch: read back native frame
-		SDL_Surface *upscale_scaled;	//!< Scratch: scaled frame
+		// xBRZ stays on its CPU readback path; Bicubic samples the
+		// composed target directly through GLES2.
+		bool upscale_active;			//!< xBRZ pass is armed
+		int upscale_factor;				//!< xBRZ integer factor, 2-6
+		SDL_Texture *upscale_texture;	//!< xBRZ output texture
+		SDL_Surface *upscale_frame;	//!< xBRZ readback scratch
+		SDL_Surface *upscale_scaled;	//!< xBRZ output scratch
+		bool bicubic_active;			//!< Catmull-Rom GPU pass is armed
+		bool bicubic_failed;			//!< Avoid retries after unsupported GLES path
+		BicubicResources *bicubic_resources;	//!< Context-local GLES shader/VBO
 		// Helper
 		void ScaledPaint(SDL_Surface *In,SDL_Surface *Out,SDL_Rect *Clip);
+		bool PresentBicubicFrame();
 		bool RefreshUpscaleFrame();
 	public:
 		// Contructorset

@@ -85,7 +85,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     public static String gCurrentDirectoryPath;
     public static String gCurrentSavePath;
 
-    // The launcher's sharpness option rides along as the "--upscale"
+    // The launcher's scaling filter rides along as the "--upscale"
     // argument (see getArguments; parsed in jni/vile/vile.cpp).
     public static String gUpscale;
 
@@ -362,13 +362,16 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     protected String[] getArguments() {
         // The engine parses "--save FOLDER" (vile.cpp); the working
         // directory needs no argument - nativeInit chdir'ed already.
-        // The sharpness option from the launcher's settings sheet
-        // rides along when set; unset stays the engine default (off).
+        // Optional render settings from the launcher's settings sheet
+        // ride along when set; unset stays the engine default (off).
+        java.util.ArrayList<String> args = new java.util.ArrayList<String>();
+        args.add("--save");
+        args.add(gCurrentSavePath);
         if (gUpscale != null) {
-            return new String[] { "--save", gCurrentSavePath,
-                                  "--upscale", gUpscale };
+            args.add("--upscale");
+            args.add(gUpscale);
         }
-        return new String[] { "--save", gCurrentSavePath };
+        return args.toArray(new String[args.size()]);
     }
 
     public static void initialize() {
@@ -386,8 +389,8 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         mHasFocus = true;
         mNextNativeState = NativeState.INIT;
         mCurrentNativeState = NativeState.INIT;
-        // IkuraDroid: the skip toggle and the sharpness option must
-        // not leak into the next session
+        // IkuraDroid: the skip toggle and the scaling filter must
+        // not leak into the next Activity session.
         skip = false;
         gUpscale = null;
     }
@@ -466,10 +469,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         String fPath = launchIntent.getStringExtra("fpath");
         gCurrentDirectoryPath = fPath + "/" + fName;
 
-        // Optional engine option from the launcher's settings sheet
-        // (null = unset, see getArguments).
-        gUpscale = launchIntent.getStringExtra("upscale");
-
         // Savegames live IN THE GAME FOLDER (like the PC engine does it):
         // the app-private getExternalFilesDir(null) (Android/data/...)
         // is wiped by the system on uninstall, which destroyed every
@@ -513,8 +512,13 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // Set up JNI
         SDL.setupJNI();
 
-        // Initialize state
+        // Initialize SDL's static state first: initialize() deliberately
+        // clears values from a previous Activity instance.
         SDL.initialize();
+
+        // Read the new launch's render option only after that reset,
+        // before SDLMain asks getArguments() for the native command line.
+        gUpscale = launchIntent.getStringExtra("upscale");
 
         // So we can call stuff from static callbacks
         mSingleton = this;

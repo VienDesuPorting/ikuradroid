@@ -46,6 +46,10 @@
     <string name="sharpness_label">Чёткость картинки</string>
     <string name="sharpness_on">xBRZ (экспериментально)</string>
     <string name="sharpness_off">Выкл</string>
+    <string name="scaling_filter_label">Фильтр масштабирования</string>
+    <string name="scaling_filter_linear">Линейный</string>
+    <string name="scaling_filter_bicubic">Бикубический (экспериментально)</string>
+    <string name="scaling_filter_xbrz">xBRZ (экспериментально)</string>
     <string name="settings_apply_hint">Изменение применится при следующем запуске игры</string>
 
     <!-- Библиотека -->
