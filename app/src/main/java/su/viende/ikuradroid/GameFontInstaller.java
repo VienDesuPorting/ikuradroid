@@ -14,20 +14,24 @@ import java.io.OutputStream;
  * game folder on Android (vile.cpp, ANDROID branch: default_face =
  * "<cwd>/default.ttf") and then checks it with a plain fopen() before
  * calling TTF_OpenFont (widgets/printer.cpp SetFontFace, common/edl_gfx.cpp
- * EDL_CreateText). Plain fopen() cannot read files inside the APK, so the
- * default.ttf shipped in app assets was never seen by the engine: freshly
+ * EDL_CreateText). Plain fopen() cannot read files inside the APK, so a
+ * font shipped in app assets was never seen by the engine: freshly
  * installed games rendered no text until the user copied a font by hand.
  *
- * The fix: copy assets/default.ttf into the game folder before the engine
- * starts. Games that ship their own .ttf are never touched.
+ * The fix: copy the font selected in the launcher settings into the game
+ * folder before the engine starts. Games that ship their own .ttf are
+ * never touched; the selected face replaces only a default.ttf that is
+ * provably one of the bundled faces (the byte-length check in
+ * installSelectedFont), so anything placed by hand keeps winning.
  */
 public final class GameFontInstaller {
 
-    private static final String ASSET_FONT = "default.ttf";
+    /** Installed name of the selected face (see the class comment). */
+    private static final String DEFAULT_FONT = "default.ttf";
 
     // Engine-bundled face for DRS story text (Kana): metric-compatible with
     // Times New Roman so line wraps match the PC original. Installed on
-    // every run when missing, independent of the primary-font guard below -
+    // every run when missing, independent of the selected-font logic below -
     // no game ships a file under this name.
     private static final String ASSET_SERIF = "LiberationSerif-Regular.ttf";
 
@@ -51,12 +55,34 @@ public final class GameFontInstaller {
         try {
             // DRS story face: our own asset, installed whenever missing
             installAsset(context, dir, ASSET_SERIF);
-            if (hasFont(dir))
+            if (hasFontOtherThan(dir, DEFAULT_FONT))
                 return; // game ships its own font - never touch it
-            installAsset(context, dir, ASSET_FONT);
+            installSelectedFont(context, dir);
         } catch (Exception e) {
             // Non-fatal: without the font the engine behaves exactly as before
         }
+    }
+
+    /**
+     * Copies the font selected in the launcher settings into the game
+     * folder as default.ttf. An existing default.ttf is replaced only when
+     * its size matches one of the bundled faces - a hand-placed font of a
+     * different size keeps winning - and the copy is skipped entirely when
+     * the selected face is already in place.
+     */
+    private static void installSelectedFont(Context context, File dir)
+            throws Exception {
+        String asset = AppSettings.fontAsset(AppSettings.getFont(context));
+        if (asset == null)
+            return;
+        File out = new File(dir, DEFAULT_FONT);
+        if (out.exists() && out.length() > 0) {
+            if (!isManagedLength(context, out.length()))
+                return; // not one of ours - respect it
+            if (out.length() == assetLength(context, asset))
+                return; // the selected face is already in place
+        }
+        copy(context.getAssets().open(asset), out);
     }
 
     /** Copies one asset into the game folder unless it is already there. */
@@ -65,7 +91,53 @@ public final class GameFontInstaller {
         File out = new File(dir, name);
         if (out.exists() && out.length() > 0)
             return; // already installed by a previous run
-        InputStream in = context.getAssets().open(name);
+        copy(context.getAssets().open(name), out);
+    }
+
+    /** True when the folder holds a font other than the managed default.ttf. */
+    private static boolean hasFontOtherThan(File dir, String skip) {
+        File[] files = dir.listFiles();
+        if (files == null)
+            return false;
+        for (File f : files) {
+            String n = f.getName();
+            if (f.isFile() && n.toLowerCase().endsWith(".ttf") && !n.equals(skip))
+                return true;
+        }
+        return false;
+    }
+
+    /** True when a byte length belongs to one of the bundled font faces. */
+    private static boolean isManagedLength(Context context, long len) {
+        for (String id : AppSettings.fontIds()) {
+            String asset = AppSettings.fontAsset(id);
+            if (asset != null && assetLength(context, asset) == len)
+                return true;
+        }
+        return false;
+    }
+
+    /** Size of a bundled asset in bytes, or -1 when it cannot be measured. */
+    private static long assetLength(Context context, String asset) {
+        InputStream in = null;
+        try {
+            in = context.getAssets().open(asset);
+            long len = in.available();
+            return len > 0 ? len : -1;
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            try {
+                if (in != null)
+                    in.close();
+            } catch (Exception e) {
+                // stream already gone
+            }
+        }
+    }
+
+    /** Streams an opened asset into a file, overwriting its contents. */
+    private static void copy(InputStream in, File out) throws Exception {
         OutputStream os = new FileOutputStream(out);
         try {
             byte[] buffer = new byte[8192];
@@ -80,17 +152,5 @@ public final class GameFontInstaller {
                 in.close();
             }
         }
-    }
-
-    /** True when the folder already contains a usable TrueType font. */
-    private static boolean hasFont(File dir) {
-        File[] files = dir.listFiles();
-        if (files == null)
-            return false;
-        for (File f : files) {
-            if (f.isFile() && f.getName().toLowerCase().endsWith(".ttf"))
-                return true;
-        }
-        return false;
     }
 }

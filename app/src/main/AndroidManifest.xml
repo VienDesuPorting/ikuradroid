@@ -55,6 +55,15 @@
             android:exported="false">
         </activity>
 
+        <!-- Launcher settings: scaling filter, game font, app theme,
+             log sharing, updates and reset. -->
+        <activity android:name=".SettingsActivity"
+            android:label="@string/menu_settings"
+            android:screenOrientation="portrait"
+            android:parentActivityName=".MainActivity"
+            android:exported="false">
+        </activity>
+
         <!-- In-app folder browser: picks the library root on the real
              file system, replacing the SAF document picker. -->
         <activity android:name=".FolderPickerActivity"

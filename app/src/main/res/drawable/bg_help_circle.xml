@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Circle behind the "?" button of settings rows: a thin primary-color
+     outline on a transparent fill, ripple-friendly. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@android:color/transparent" />
+    <stroke android:width="1.5dp" android:color="?attr/colorPrimary" />
+</shape>

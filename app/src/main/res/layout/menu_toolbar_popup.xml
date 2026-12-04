@@ -89,7 +89,7 @@
 
     </LinearLayout>
 
-    <!-- Settings sheet (engine options like picture sharpness) -->
+    <!-- Settings screen (scaling filter, game font, theme) -->
     <LinearLayout
         android:id="@+id/menu_settings_row"
         android:orientation="horizontal"

@@ -43,14 +43,39 @@
     <string name="menu_about">О приложении</string>
     <string name="menu_engines">Движки</string>
     <string name="dir_change">Добавить папку с новеллами</string>
-    <string name="sharpness_label">Чёткость картинки</string>
-    <string name="sharpness_on">xBRZ (экспериментально)</string>
-    <string name="sharpness_off">Выкл</string>
     <string name="scaling_filter_label">Фильтр масштабирования</string>
     <string name="scaling_filter_linear">Линейный</string>
     <string name="scaling_filter_bicubic">Бикубический (экспериментально)</string>
     <string name="scaling_filter_xbrz">xBRZ (экспериментально)</string>
+    <string name="scaling_filter_help_title">О фильтре масштабирования</string>
+    <string name="scaling_filter_help_text">Фильтр управляет тем, как маленькая картинка игры растягивается на весь экран.\n\n• Линейный — умолчание движка: быстро, но вблизи картинка выглядит чуть мыльной.\n• Бикубический — GPU-фильтр (Catmull-Rom): заметно резче арте и фоны, не тратит время процессора. Рекомендуемый выбор.\n• xBRZ — для пиксель-арта: сохраняет чёткие края пикселей, но выполняется на процессоре и на слабых устройствах может снизить плавность.\n\nВыбор действует со следующего запуска игры.</string>
     <string name="settings_apply_hint">Изменение применится при следующем запуске игры</string>
+
+    <!-- Экран настроек -->
+    <string name="settings_back">Назад</string>
+    <string name="settings_help_desc">Что это?</string>
+    <string name="settings_section_graphics">Графика</string>
+    <string name="settings_section_font">Шрифт</string>
+    <string name="settings_section_appearance">Оформление</string>
+    <string name="settings_section_app">Приложение</string>
+    <string name="font_label">Шрифт игр</string>
+    <string name="font_picker_title">Шрифт игр</string>
+    <string name="font_help_title">О шрифте игр</string>
+    <string name="font_help_text">Движок рисует текст файлом default.ttf в папке игры. Если игра принесла свой шрифт — всегда используется он; выбранный здесь ставится только в игры без своего шрифта.\n\nDejaVu Sans покрывает латиницу и кириллицу, но не имеет ни каны, ни кандзи — для японских игр выбирайте Noto Sans SC или LXGW WenKai. Оба поддерживают и кириллицу, так что фан-переводы продолжат работать.\n\nШрифт DRS (Liberation Serif) специально подобран под метрики Times New Roman и не заменяется.\n\nДействует со следующего запуска игры. Шрифты: Noto Sans SC и LXGW WenKai — SIL Open Font License 1.1, DejaVu Sans — свободная лицензия Bitstream (тексты лицензий приложены).</string>
+    <string name="theme_label">Тема оформления</string>
+    <string name="theme_system">Как в системе</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_help_title">О теме оформления</string>
+    <string name="theme_help_text">Тема влияет только на лаунчер и его экраны; игры всегда идут на весь экран. «Как в системе» повторяет настройку Android.</string>
+    <string name="share_log">Поделиться логом последнего запуска</string>
+    <string name="share_log_title">Отправить лог</string>
+    <string name="share_log_empty">Лог пуст — сначала запустите игру</string>
+    <string name="check_updates">Проверить обновления</string>
+    <string name="reset_settings">Сброс настроек</string>
+    <string name="reset_confirm_title">Сбросить настройки?</string>
+    <string name="reset_confirm_text">Фильтр, шрифт и тема вернутся к значениям по умолчанию.</string>
+    <string name="reset_done">Настройки сброшены</string>
 
     <!-- Библиотека -->
     <string name="library_empty_title">Библиотека пуста</string>

@@ -362,7 +362,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     protected String[] getArguments() {
         // The engine parses "--save FOLDER" (vile.cpp); the working
         // directory needs no argument - nativeInit chdir'ed already.
-        // Optional render settings from the launcher's settings sheet
+        // Optional render settings from the launcher's settings screen
         // ride along when set; unset stays the engine default (off).
         java.util.ArrayList<String> args = new java.util.ArrayList<String>();
         args.add("--save");
@@ -370,6 +370,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         if (gUpscale != null) {
             args.add("--upscale");
             args.add(gUpscale);
+        }
+        // The engine log goes to a fixed path so the settings screen can
+        // share exactly the last run (vile.cpp deletes a stale log itself
+        // at startup, so the file always holds one run only).
+        java.io.File filesDir = getExternalFilesDir(null);
+        if (filesDir != null) {
+            args.add("--logfile");
+            args.add(new java.io.File(filesDir, "last-run.log")
+                    .getAbsolutePath());
         }
         return args.toArray(new String[args.size()]);
     }
