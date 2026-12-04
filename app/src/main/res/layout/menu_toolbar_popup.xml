@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Toolbar menu, opened by the "more" button in the app bar. The same
-  visual language as the library tile context menu
-  (game_context_popup.xml + bg_game_context.xml): compact 40 dp rows on
+  visual language as the About modal (about_popup.xml +
+  bg_game_context.xml): compact 40 dp rows on
   a 16 dp rounded panel, colors follow the M3/Material You palette.
   Shown by MainActivity.showToolbarMenu() anchored below the app bar.
 

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Long-press context menu of a library tile, shown by MainActivity in a
-  PopupWindow anchored BELOW the card (the stock PopupMenu opens above
-  the anchor with square corners and 48 dp rows). Compact 40 dp rows on
-  a 16 dp rounded panel (see bg_game_context.xml); colors follow the
-  M3/Material You palette.
+  Long-press actions of a library tile as an M3 modal bottom sheet
+  (GameContextMenuSheet). It replaced the tile-anchored popup of the
+  same purpose: the thumb already rests on the tile when the long
+  press fires, so the actions travel down to it - no placement math,
+  no last-row flips. Rows reuse the icons and strings of the old
+  popup; the header names the target tile so the sheet reads fine
+  even when the tile itself is scrolled away.
 
   This file is part of IkuraDroid.
   Copyright (C) 2026 VienDesu! Porting Team
@@ -25,26 +27,58 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:orientation="vertical"
-    android:layout_width="wrap_content"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/bg_game_context">
+    android:paddingBottom="12dp">
+
+    <!-- Whose actions these are: the display title (rename / SUF name)
+         and the folder that identifies the tile -->
+    <LinearLayout
+        android:orientation="vertical"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/ctx_game_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            android:textColor="?attr/colorOnSurface"/>
+
+        <TextView
+            android:id="@+id/ctx_game_folder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:maxLines="1"
+            android:ellipsize="middle"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"/>
+
+    </LinearLayout>
 
     <!-- JoiPlay-style manual title; the folder name stays untouched -->
     <LinearLayout
         android:id="@+id/ctx_rename_row"
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="20dp"
+        android:layout_height="52dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:gravity="center_vertical"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_ctx_rename"
             app:tint="?attr/colorOnSurfaceVariant"/>
@@ -52,9 +86,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="16dp"
             android:text="@string/ctx_rename"
-            android:textSize="14sp"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface"/>
 
     </LinearLayout>
@@ -66,17 +100,17 @@
         android:id="@+id/ctx_cover_row"
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="20dp"
+        android:layout_height="52dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:gravity="center_vertical"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_ctx_cover"
             app:tint="?attr/colorOnSurfaceVariant"/>
@@ -84,9 +118,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="16dp"
             android:text="@string/ctx_cover"
-            android:textSize="14sp"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface"/>
 
     </LinearLayout>
@@ -97,17 +131,17 @@
         android:id="@+id/ctx_cover_remove_row"
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="20dp"
+        android:layout_height="52dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:gravity="center_vertical"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_ctx_cover"
             app:tint="?attr/colorOnSurfaceVariant"/>
@@ -115,9 +149,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="16dp"
             android:text="@string/ctx_cover_remove"
-            android:textSize="14sp"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface"/>
 
     </LinearLayout>
@@ -127,17 +161,17 @@
         android:id="@+id/ctx_hide_row"
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="20dp"
+        android:layout_height="52dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:gravity="center_vertical"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_ctx_hide"
             app:tint="?attr/colorOnSurfaceVariant"/>
@@ -145,9 +179,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="16dp"
             android:text="@string/ctx_hide"
-            android:textSize="14sp"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface"/>
 
     </LinearLayout>
@@ -157,28 +191,28 @@
         android:id="@+id/ctx_delete_row"
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="20dp"
+        android:layout_height="52dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="24dp"
         android:gravity="center_vertical"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true">
 
         <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_ctx_delete"
-            app:tint="?attr/colorOnSurfaceVariant"/>
+            app:tint="?attr/colorError"/>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="16dp"
             android:text="@string/ctx_delete"
-            android:textSize="14sp"
-            android:textColor="?attr/colorOnSurface"/>
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textColor="?attr/colorError"/>
 
     </LinearLayout>
 

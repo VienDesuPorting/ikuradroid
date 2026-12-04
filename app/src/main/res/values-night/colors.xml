@@ -6,4 +6,7 @@
     <color name="ikura_on_primary">#5C1A00</color>
     <color name="ikura_primary_container">#8D2E00</color>
     <color name="ikura_on_primary_container">#FFDBCC</color>
+
+    <!-- Press ripple of a library tile, light-on-dark variant. -->
+    <color name="tile_ripple">#1FE6E0E9</color>
 </resources>

@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.LruCache;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -19,6 +20,8 @@ import java.util.Locale;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.card.MaterialCardView;
+
 /**
  * Library grid adapter. Tiles bind a game title, its image (the cached
  * VNDB cover full-bleed when there is one, the square icon.png from the
@@ -26,13 +29,20 @@ import androidx.recyclerview.widget.RecyclerView;
  * legacy install-area copy as a fallback and a vector placeholder until
  * then), a "brand + folder size" sub line and the engine family badge.
  * Clicks are delegated to the host (MainActivity launches the game),
- * long clicks open the per-game context menu (rename / cover / remove /
- * delete).
+ * long clicks open the per-game actions bottom sheet (rename / cover /
+ * remove / delete). Both ride on the card itself, which arms the
+ * Material ripple and the press-squeeze feedback of the tile.
  */
 public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
 
     /** Long side of a decoded tile image (covers cache at the same size). */
     private static final int MAX_DECODE_DIM = 720;
+
+    /** How far a tile shrinks under the finger (press feedback). */
+    private static final float PRESS_SCALE = 0.97f;
+
+    /** Press/release animation duration, ms. */
+    private static final int PRESS_ANIM_MS = 100;
 
     /**
      * In-memory bitmap cache: scrolling never re-decodes files and a
@@ -55,9 +65,9 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
         void onGameClick(RunItem item);
     }
 
-    /** Long-click callback; {@code anchor} positions the context menu. */
+    /** Long-click callback; the host opens the per-game actions sheet. */
     public interface OnGameLongClickListener {
-        void onGameLongClick(RunItem item, View anchor);
+        void onGameLongClick(RunItem item);
     }
 
     private final ArrayList<RunItem> mDataset = new ArrayList<>();
@@ -69,6 +79,7 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
         public final TextView mSubText;
         public final TextView mChipText;
         public final ImageView mImageView;
+        public final MaterialCardView mCardView;
         public RunItem mItem;
 
         public ViewHolder(View v) {
@@ -77,6 +88,33 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
             mSubText = (TextView) v.findViewById(R.id.tv_recycler_item_sub);
             mChipText = (TextView) v.findViewById(R.id.chip_recycler_item);
             mImageView = (ImageView) v.findViewById(R.id.iv_recycler_item);
+            mCardView = (MaterialCardView) v.findViewById(R.id.card_view);
+            // Press feedback: a subtle squeeze while the finger is down
+            // (the ripple comes from the card itself - MaterialCardView
+            // arms it the moment it becomes clickable). The listener
+            // never consumes the event, so click and long-click still
+            // fire, and a scroll swipe snaps the tile back via CANCEL.
+            mCardView.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            scaleTo(v, PRESS_SCALE);
+                            break;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            scaleTo(v, 1f);
+                            break;
+                    }
+                    return false;
+                }
+            });
+        }
+
+        /** Animates the tile to the given scale (1f = released). */
+        private static void scaleTo(View v, float scale) {
+            v.animate().scaleX(scale).scaleY(scale)
+                    .setDuration(PRESS_ANIM_MS).start();
         }
     }
 
@@ -129,7 +167,10 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
         bindImage(holder, item);
         bindSubAndChip(holder, item);
         holder.mItem = item;
-        holder.itemView.setOnClickListener(new View.OnClickListener() {
+        // Clicks ride on the card itself, not on the padded root frame:
+        // MaterialCardView arms its M3 ripple the moment it becomes
+        // clickable, which the transparent padding never had
+        holder.mCardView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (mListener != null) {
@@ -137,11 +178,11 @@ public class RunAdapter extends RecyclerView.Adapter<RunAdapter.ViewHolder> {
                 }
             }
         });
-        holder.itemView.setOnLongClickListener(new View.OnLongClickListener() {
+        holder.mCardView.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
                 if (mLongListener != null) {
-                    mLongListener.onGameLongClick(item, v);
+                    mLongListener.onGameLongClick(item);
                     return true;
                 }
                 return false;

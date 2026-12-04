@@ -10,4 +10,8 @@
 
     <!-- Adaptive icon background: deep warm charcoal. -->
     <color name="ic_launcher_background">#221A15</color>
+
+    <!-- Press ripple of a library tile: 12 % neutral, so the squeeze
+         feedback reads on light surfaces without darkening the cover. -->
+    <color name="tile_ripple">#1F1D1B20</color>
 </resources>

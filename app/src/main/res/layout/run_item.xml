@@ -5,6 +5,9 @@
      neutral surface otherwise), the title, a folder-size sub line and
      the engine family badge. Ids (card_view, iv_recycler_item,
      tv_recycler_item) are referenced by RunAdapter and must not change.
+     The card itself carries the click listeners (RunAdapter): that is
+     what arms the Material ripple and the press-squeeze, and
+     clipToOutline crops the full-bleed cover to the rounded corners.
      The root height is wrap_content - it once was match_parent, which
      stretched every tile over the whole list (one visible "row", dead
      tap zones, rows lost off-screen). -->
@@ -20,7 +23,9 @@
         style="@style/Widget.Material3.CardView.Elevated"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:cardCornerRadius="16dp">
+        android:clipToOutline="true"
+        app:cardCornerRadius="16dp"
+        app:rippleColor="@color/tile_ripple">
 
         <LinearLayout
             android:layout_width="match_parent"

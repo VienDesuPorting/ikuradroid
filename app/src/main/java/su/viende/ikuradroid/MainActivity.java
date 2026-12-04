@@ -45,6 +45,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class MainActivity extends AppCompatActivity
+        implements GameContextMenuSheet.Listener
 {
         /** Single logcat tag for the whole VNDB cover pipeline. */
         private static final String LOG_TAG = "VndbCover";
@@ -76,9 +77,9 @@ public class MainActivity extends AppCompatActivity
                         getSupportActionBar().setSubtitle("VienDesu! Porting Team");
                 }
 
-                // The app-bar menu is a hand-rolled popup in the tile
-                // context menu style; the stock overflow looked alien next
-                // to it (and carried no icons)
+                // The app-bar menu is a hand-rolled popup in the same
+                // style as the About panel; the stock overflow looked
+                // alien next to it (and carried no icons)
                 View moreButton = findViewById(R.id.menu_more);
                 if (moreButton != null) {
                         moreButton.setOnClickListener(new View.OnClickListener() {
@@ -98,8 +99,8 @@ public class MainActivity extends AppCompatActivity
                         }
                 }, new RunAdapter.OnGameLongClickListener() {
                         @Override
-                        public void onGameLongClick(RunItem item, View anchor) {
-                                showGameContextMenu(item, anchor);
+                        public void onGameLongClick(RunItem item) {
+                                showGameContextMenu(item);
                         }
                 });
                 recyclerView.setAdapter(ra);
@@ -385,126 +386,63 @@ public class MainActivity extends AppCompatActivity
         }
 
         // ------------------------------------------------------------------
-        // Long-press context menu (remove from list / delete from device)
+        // Long-press context menu: an M3 modal bottom sheet. The thumb
+        // already rests on the tile when the long press fires, so the
+        // actions travel down to it - and the popup's safe-area
+        // placement math is gone together with the popup itself.
         // ------------------------------------------------------------------
 
-        private void showGameContextMenu(final RunItem item, View anchor) {
+        private void showGameContextMenu(RunItem item) {
                 if (item == null) {
                         return;
                 }
-                // Hand-rolled popup instead of the stock PopupMenu: the menu
-                // opens BELOW the tile on a compact rounded panel
-                // (game_context_popup.xml + bg_game_context.xml)
-                final View content = LayoutInflater.from(this)
-                                .inflate(R.layout.game_context_popup, null);
-                final PopupWindow popup = new PopupWindow(content,
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT, true);
-                // Transparent background keeps the rounded panel look while
-                // focusable=true dismisses on an outside tap or on Back
-                popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                popup.setElevation(getResources().getDisplayMetrics().density * 8f);
-                content.findViewById(R.id.ctx_rename_row).setOnClickListener(
-                                new View.OnClickListener() {
-                                        @Override
-                                        public void onClick(View v) {
-                                                popup.dismiss();
-                                                showRenameDialog(item);
-                                        }
-                                });
-                content.findViewById(R.id.ctx_cover_row).setOnClickListener(
-                                new View.OnClickListener() {
-                                        @Override
-                                        public void onClick(View v) {
-                                                popup.dismiss();
-                                                startCoverFetch(item);
-                                        }
-                                });
-                // Removing a cover only makes sense when there is one
-                final View coverRemoveRow = content.findViewById(
-                                R.id.ctx_cover_remove_row);
-                coverRemoveRow.setVisibility(item.getCoverPath() != null
-                                ? View.VISIBLE : View.GONE);
-                coverRemoveRow.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                                popup.dismiss();
-                                removeCover(item);
-                        }
-                });
-                content.findViewById(R.id.ctx_hide_row).setOnClickListener(
-                                new View.OnClickListener() {
-                                        @Override
-                                        public void onClick(View v) {
-                                                popup.dismiss();
-                                                hideGame(item);
-                                        }
-                                });
-                content.findViewById(R.id.ctx_delete_row).setOnClickListener(
-                                new View.OnClickListener() {
-                                        @Override
-                                        public void onClick(View v) {
-                                                popup.dismiss();
-                                                confirmDeleteGame(item);
-                                        }
-                                });
-                // Clip the row ripples to the rounded outline
-                content.setClipToOutline(true);
+                GameContextMenuSheet.open(getSupportFragmentManager(), item);
+        }
 
-                // Anchor the panel to the tile, never to the screen edge.
-                // showAsDropDown lets the window manager clamp the popup
-                // into the (edge-to-edge) display frame, which parks it on
-                // the navbar whenever the tile sits on the last grid row.
-                // The placement is computed against the safe area instead:
-                // right below the card when it fits there, otherwise
-                // flipped above the card - attached to the tile either way.
-                content.measure(View.MeasureSpec.UNSPECIFIED,
-                                View.MeasureSpec.UNSPECIFIED);
-                final int popupWidth = content.getMeasuredWidth();
-                final int popupHeight = content.getMeasuredHeight();
-                final int[] anchorPos = new int[2];
-                anchor.getLocationOnScreen(anchorPos);
-                final int anchorLeft = anchorPos[0];
-                final int anchorTop = anchorPos[1];
-                final int anchorBottom = anchorPos[1] + anchor.getHeight();
-                // The root view is padded by the system-bar insets
-                // (applyInsets), so its padded bounds are the safe area:
-                // the panel must stay inside them, clear of the navbar.
-                final View root = findViewById(R.id.main_root);
-                int safeLeft = anchorLeft;
-                int safeTop = anchorTop;
-                int safeRight = anchorLeft + anchor.getWidth();
-                int safeBottom = anchorBottom;
-                if (root != null) {
-                        final int[] rootPos = new int[2];
-                        root.getLocationOnScreen(rootPos);
-                        safeLeft = rootPos[0];
-                        safeTop = rootPos[1];
-                        safeRight = rootPos[0] + root.getWidth();
-                        safeBottom = rootPos[1] + root.getHeight()
-                                        - root.getPaddingBottom();
+        // GameContextMenuSheet dispatches folder names: liveTile()
+        // re-resolves the tile at action time, so a rescan that swapped
+        // the grid while the sheet was open can never act on a stale
+        // item. The folder name is a stable identity - a rename only
+        // changes the tile's displayed label.
+
+        @Override
+        public void onGameRename(String folderName) {
+                RunItem item = liveTile(folderName);
+                if (item != null) {
+                        showRenameDialog(item);
                 }
-                int x = anchorLeft;
-                if (x + popupWidth > safeRight) {
-                        // Last column: keep the panel inside the safe frame
-                        x = safeRight - popupWidth;
+        }
+
+        @Override
+        public void onGameCoverFetch(String folderName) {
+                RunItem item = liveTile(folderName);
+                if (item != null) {
+                        startCoverFetch(item);
                 }
-                if (x < safeLeft) {
-                        x = safeLeft;
+        }
+
+        @Override
+        public void onGameCoverRemove(String folderName) {
+                RunItem item = liveTile(folderName);
+                if (item != null) {
+                        removeCover(item);
                 }
-                int y;
-                if (anchorBottom + popupHeight <= safeBottom) {
-                        // The designed spot: right below the card
-                        y = anchorBottom;
-                } else {
-                        // No room under the tile (last row): flip above
-                        // the card, still attached to it
-                        y = anchorTop - popupHeight;
-                        if (y < safeTop) {
-                                y = safeTop;
-                        }
+        }
+
+        @Override
+        public void onGameHide(String folderName) {
+                RunItem item = liveTile(folderName);
+                if (item != null) {
+                        hideGame(item);
                 }
-                popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
+        }
+
+        @Override
+        public void onGameDelete(String folderName) {
+                RunItem item = liveTile(folderName);
+                if (item != null) {
+                        confirmDeleteGame(item);
+                }
         }
 
         // ------------------------------------------------------------------
