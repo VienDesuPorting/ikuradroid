@@ -55,7 +55,7 @@ public final class GameFontInstaller {
         try {
             // DRS story face: our own asset, installed whenever missing
             installAsset(context, dir, ASSET_SERIF);
-            if (hasFontOtherThan(dir, DEFAULT_FONT))
+            if (hasFontOtherThanOurs(dir))
                 return; // game ships its own font - never touch it
             installSelectedFont(context, dir);
         } catch (Exception e) {
@@ -94,17 +94,33 @@ public final class GameFontInstaller {
         copy(context.getAssets().open(name), out);
     }
 
-    /** True when the folder holds a font other than the managed default.ttf. */
-    private static boolean hasFontOtherThan(File dir, String skip) {
+    /**
+     * True when the folder holds a .ttf the installer does not manage.
+     * default.ttf (the selected face) and LiberationSerif-Regular.ttf
+     * (the DRS story face) are both ours: the serif used to trip the
+     * "game ships its own font" guard, so after the very first launch
+     * the face chosen in the settings never reached the engine and the
+     * game kept rendering with the previously selected font (seen on
+     * Heart de Roommate).
+     */
+    private static boolean hasFontOtherThanOurs(File dir) {
         File[] files = dir.listFiles();
         if (files == null)
             return false;
         for (File f : files) {
             String n = f.getName();
-            if (f.isFile() && n.toLowerCase().endsWith(".ttf") && !n.equals(skip))
+            if (f.isFile() && n.toLowerCase().endsWith(".ttf")
+                            && !isManagedName(n)) {
                 return true;
+            }
         }
         return false;
+    }
+
+    /** True for the two file names the installer writes itself. */
+    private static boolean isManagedName(String name) {
+        return name.equalsIgnoreCase(DEFAULT_FONT)
+                        || name.equalsIgnoreCase(ASSET_SERIF);
     }
 
     /** True when a byte length belongs to one of the bundled font faces. */

@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -601,10 +602,16 @@ public final class GameLibrary {
         if (dir == null || !dir.isDirectory()) {
             return null;
         }
+        // One listing of the game folder serves every marker of every
+        // signature. The old code listed the directory again for each
+        // marker, so a folder with thousands of entries cost seconds
+        // per detection - hard ANR food when a caller ran it on the
+        // UI thread (the folder picker did, on every bound row)
+        Map<String, File> children = listChildren(dir);
         for (int i = 0; i < GAME_SIGNATURES.length; i++) {
             boolean matched = true;
             for (String marker : GAME_SIGNATURES[i]) {
-                if (!hasFile(dir, marker)) {
+                if (!hasFile(children, marker)) {
                     matched = false;
                     break;
                 }
@@ -616,27 +623,45 @@ public final class GameLibrary {
         return null;
     }
 
-    /** Case-insensitive lookup of dir/relativePath ("sub/file" works). */
-    private static boolean hasFile(File dir, String relativePath) {
-        File current = dir;
-        for (String segment : relativePath.split("/")) {
-            File[] entries = current.listFiles();
-            if (entries == null) {
+    /**
+     * Case-insensitive lookup of relativePath ("sub/file" works)
+     * against a cached listing. Only the JAST signature descends into
+     * a subfolder, so deeper listings are fetched lazily - one per
+     * level of an actually matched marker, never per marker.
+     */
+    private static boolean hasFile(Map<String, File> children, String relativePath) {
+        Map<String, File> level = children;
+        String[] segments = relativePath.split("/");
+        for (int i = 0; i < segments.length; i++) {
+            if (level == null) {
                 return false;
             }
-            File match = null;
-            for (File entry : entries) {
-                if (entry.getName().equalsIgnoreCase(segment)) {
-                    match = entry;
-                    break;
-                }
-            }
+            File match = level.get(segments[i].toLowerCase(Locale.ROOT));
             if (match == null) {
                 return false;
             }
-            current = match;
+            if (i == segments.length - 1) {
+                return match.isFile();
+            }
+            level = listChildren(match);
         }
-        return current.isFile();
+        return false;
+    }
+
+    /**
+     * Case-insensitive name map of a directory's children, or null when
+     * the directory cannot be read.
+     */
+    private static Map<String, File> listChildren(File dir) {
+        File[] entries = dir.listFiles();
+        if (entries == null) {
+            return null;
+        }
+        Map<String, File> map = new HashMap<>();
+        for (File entry : entries) {
+            map.put(entry.getName().toLowerCase(Locale.ROOT), entry);
+        }
+        return map;
     }
 
     /**

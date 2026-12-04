@@ -4,11 +4,14 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Parcelable;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -31,10 +34,11 @@ import com.google.android.material.button.MaterialButton;
  * In-app folder browser that replaces the Storage Access Framework picker.
  *
  * Lists real directories under the primary shared storage; folders
- * matching an engine signature (GameLibrary.isGameFolder) are badged.
- * The selected path is returned to MainActivity, which stores it as the
- * library root - the engine then reads game files from these real paths
- * directly.
+ * matching an engine signature (GameLibrary.isGameFolder) are badged -
+ * the verdict is computed off the UI thread while a folder loads (see
+ * FolderAdapter.rescan), never while a row binds. The selected path is
+ * returned to MainActivity, which stores it as the library root - the
+ * engine then reads game files from these real paths directly.
  *
  * The toolbar home button navigates one level up; upward navigation stops
  * at the storage root. Selecting the currently browsed folder is always
@@ -51,6 +55,13 @@ public class FolderPickerActivity extends AppCompatActivity {
     private FolderAdapter adapter;
     private View emptyView;
     private RecyclerView list;
+
+    /** Bumped on every rescan; results of stale workers are dropped. */
+    private int rescanSerial;
+
+    /** List scroll position per visited directory, so navigating back
+     * up returns to the same spot instead of the top of a long list. */
+    private final Map<String, Parcelable> scrollStates = new HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -139,6 +150,8 @@ public class FolderPickerActivity extends AppCompatActivity {
     }
 
     private void navigate(File dir) {
+        scrollStates.put(currentDir.getAbsolutePath(),
+                        list.getLayoutManager().onSaveInstanceState());
         currentDir = dir;
         show();
     }
@@ -173,30 +186,75 @@ public class FolderPickerActivity extends AppCompatActivity {
     // Adapter
     // ------------------------------------------------------------------
 
+    /** One browser row: a folder plus its engine-detection verdict. */
+    private static class Entry {
+        final File dir;
+        final boolean game;
+
+        Entry(File dir, boolean game) {
+            this.dir = dir;
+            this.game = game;
+        }
+    }
+
     private class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.Holder> {
 
-        private final List<File> dirs = new ArrayList<>();
+        private final List<Entry> entries = new ArrayList<>();
 
+        /**
+         * Loads the current directory off the UI thread. Listing it and
+         * probing every child for an engine signature used to run in
+         * onBindViewHolder on the main thread, so a folder with
+         * thousands of entries froze the list solid and eventually
+         * ANR-killed the app; a bound row now only reads the verdict
+         * precomputed here. The serial drops results of workers that
+         * lost the race against a newer navigation.
+         */
         void rescan() {
-            dirs.clear();
-            File[] children = currentDir.listFiles();
-            if (children != null) {
-                for (File f : children) {
-                    if (f.isDirectory() && !f.getName().startsWith(".")) {
-                        dirs.add(f);
-                    }
-                }
-                Collections.sort(dirs, new Comparator<File>() {
-                    @Override
-                    public int compare(File a, File b) {
-                        return a.getName().compareToIgnoreCase(b.getName());
-                    }
-                });
-            }
-            boolean empty = dirs.isEmpty();
-            emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
-            list.setVisibility(empty ? View.GONE : View.VISIBLE);
+            final int serial = ++rescanSerial;
+            final File dir = currentDir;
+            entries.clear();
             notifyDataSetChanged();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final ArrayList<Entry> result = new ArrayList<>();
+                    File[] children = dir.listFiles();
+                    if (children != null) {
+                        for (File f : children) {
+                            if (f.isDirectory() && !f.getName().startsWith(".")) {
+                                result.add(new Entry(f, GameLibrary.isGameFolder(f)));
+                            }
+                        }
+                        Collections.sort(result, new Comparator<Entry>() {
+                            @Override
+                            public int compare(Entry a, Entry b) {
+                                return a.dir.getName()
+                                        .compareToIgnoreCase(b.dir.getName());
+                            }
+                        });
+                    }
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (serial != rescanSerial) {
+                                return; // a newer rescan took over
+                            }
+                            entries.clear();
+                            entries.addAll(result);
+                            boolean empty = entries.isEmpty();
+                            emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+                            list.setVisibility(empty ? View.GONE : View.VISIBLE);
+                            notifyDataSetChanged();
+                            Parcelable saved = scrollStates.get(
+                                            dir.getAbsolutePath());
+                            if (saved != null) {
+                                list.getLayoutManager().onRestoreInstanceState(saved);
+                            }
+                        }
+                    });
+                }
+            }).start();
         }
 
         @NonNull
@@ -209,21 +267,20 @@ public class FolderPickerActivity extends AppCompatActivity {
 
         @Override
         public void onBindViewHolder(@NonNull Holder holder, int position) {
-            final File dir = dirs.get(position);
-            holder.name.setText(dir.getName());
-            boolean game = GameLibrary.isGameFolder(dir);
-            holder.badge.setVisibility(game ? View.VISIBLE : View.GONE);
+            final Entry entry = entries.get(position);
+            holder.name.setText(entry.dir.getName());
+            holder.badge.setVisibility(entry.game ? View.VISIBLE : View.GONE);
             holder.itemView.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    navigate(dir);
+                    navigate(entry.dir);
                 }
             });
         }
 
         @Override
         public int getItemCount() {
-            return dirs.size();
+            return entries.size();
         }
 
         class Holder extends RecyclerView.ViewHolder {
