@@ -3,6 +3,7 @@ package su.viende.ikuradroid;
 import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,7 +21,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -50,6 +53,22 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Same appearance fix as the other launcher activities:
+        // this screen is edge-to-edge as well (applyInsets pads the app
+        // bar under the bars) but never called setDecorFitsSystemWindows,
+        // so it was missed by the appearance sweep - enforced edge-to-edge on
+        // Android 15 ignores the windowLightStatusBar theme attribute,
+        // leaving the status bar icons white on the light theme.
+        // The uiMode check also reacts to the in-app theme toggle:
+        // setDefaultNightMode recreates the activity with the new mode.
+        boolean night = (getResources().getConfiguration().uiMode
+                        & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat insetsController =
+                        WindowCompat.getInsetsController(getWindow(),
+                                        getWindow().getDecorView());
+        insetsController.setAppearanceLightStatusBars(!night);
+        insetsController.setAppearanceLightNavigationBars(!night);
         setContentView(R.layout.activity_settings);
         applyInsets();
         ((ImageButton) findViewById(R.id.settings_back))
