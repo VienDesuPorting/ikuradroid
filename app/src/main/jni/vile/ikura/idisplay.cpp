@@ -280,7 +280,13 @@ int IkuraDisplay::GetSelected(bool Unset){
 int IkuraDisplay::GetResult(bool Unset){
 	int retval=result;
 	if(Unset){
-		selected=-1;
+		// Consume the click only. The hovered spot is the pointer
+		// state and must survive the click: menu scripts (Snow
+		// Sakura's title) poll IG once for the click flag, then
+		// poll again before dispatching the button, and the second
+		// poll reads the hover to pick the handler. Erasing the
+		// hover here dropped the spot id between the two polls and
+		// every menu tap fell through as if nothing was touched.
 		result=-1;
 	}
 	return retval;

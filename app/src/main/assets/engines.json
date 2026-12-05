@@ -12,7 +12,7 @@
         { "name": "Kana ... Okaeri!", "tested": false, "status": "untested" },
         { "name": "Kana ~ Little Sister", "tested": true, "status": "runnable" },
         { "name": "The Sagara Family", "tested": false, "status": "untested" },
-        { "name": "Snow", "tested": false, "status": "untested" },
+        { "name": "Snow Sakura", "tested": true, "status": "launches" },
         { "name": "Virgin", "tested": false, "status": "untested" }
       ]
     },

@@ -2662,7 +2662,7 @@ bool IkuraDecoder::iop_ihgl(const Uint8 *Data,int Length){
 		SDL_FreeSurface(hitmap);
 	}
 	else{
-		//LogError("Failed to load hitmap:%s",Data);
+		LogError("Failed to load hitmap:%s",(char*)Data);
 	}
 	return hitmap;
 }

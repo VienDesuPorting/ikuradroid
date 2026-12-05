@@ -27,7 +27,7 @@ Titles are kept in sync with `app/src/main/assets/engines.json` and appear on th
 | Kana ... Okaeri! | not tested | |
 | Kana ~ Little Sister | runnable | open questions on music, in-game choices and saves |
 | The Sagara Family | not tested | |
-| Snow | not tested | |
+| Snow Sakura | launches | title menu buttons fixed (clicks now dispatch); verified on the real scripts up to the first scene, graphics and audio on a minimal stand |
 | Virgin | not tested | |
 
 ## Will
