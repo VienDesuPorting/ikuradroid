@@ -1770,6 +1770,44 @@ int ONScripter::menu_automodeCommand()
     return RET_CONTINUE;
 }
 
+int ONScripter::menu_waveonCommand()
+{
+    // NScripter API (Window Menubar / Volume items): "enable main
+    // volume". Umineko's RU script calls this in *check_game (the
+    // patch-installation check) to make sure the player starts
+    // unmuted. The vendored mixer has no master gate (Mix_MasterVolume
+    // is cut from this SDL_mixer), so waveon re-applies the per-stream
+    // volumes the engine tracks: the voice channel, the SE channels
+    // and the loopbgm pair, and the music stream. The per-channel
+    // volumes persist in the mixer, so a waveoff mutes not just what
+    // is playing but everything played until a waveon - the PC
+    // menubar Volume item's semantics.
+    volume_on_flag = true;
+    if ( wave_sample[0] ) Mix_Volume( 0, voice_volume * MIX_MAX_VOLUME / 100 );
+    for ( int i=1 ; i<ONS_MIX_CHANNELS ; i++ )
+        if ( wave_sample[i] ) Mix_Volume( i, se_volume * MIX_MAX_VOLUME / 100 );
+    if ( wave_sample[MIX_LOOPBGM_CHANNEL0] ) Mix_Volume( MIX_LOOPBGM_CHANNEL0, se_volume * MIX_MAX_VOLUME / 100 );
+    if ( wave_sample[MIX_LOOPBGM_CHANNEL1] ) Mix_Volume( MIX_LOOPBGM_CHANNEL1, se_volume * MIX_MAX_VOLUME / 100 );
+    Mix_VolumeMusic( music_volume * MIX_MAX_VOLUME / 100 );
+
+    return RET_CONTINUE;
+}
+
+int ONScripter::menu_waveoffCommand()
+{
+    // NScripter API: "disable (mute) main volume" - the menubar
+    // Volume item's off state. No known script calls it (it ships for
+    // the family's completeness); the mute is runtime-only on purpose:
+    // the port has no menubar to switch the state back, so it must
+    // never survive a restart (loadEnvData's persisted flag is left
+    // unapplied at boot - sound comes back on the next run).
+    volume_on_flag = false;
+    Mix_Volume( -1, 0 );
+    Mix_VolumeMusic( 0 );
+
+    return RET_CONTINUE;
+}
+
 int ONScripter::lsp2Command()
 {
     leaveTextDisplayMode();

@@ -190,6 +190,8 @@ static ONScripter::FuncLUT func_lut[] = {
     {"menu_click_page", &ONScripter::menu_click_pageCommand},
     {"menu_click_def", &ONScripter::menu_click_defCommand},
     {"menu_automode", &ONScripter::menu_automodeCommand},
+    {"menu_waveon", &ONScripter::menu_waveonCommand},
+    {"menu_waveoff", &ONScripter::menu_waveoffCommand},
     {"menusetwindow", &ONScripter::menusetwindowCommand},
     {"menuselectvoice", &ONScripter::menuselectvoiceCommand},
     {"menuselectcolor", &ONScripter::menuselectcolorCommand},

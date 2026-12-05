@@ -229,6 +229,8 @@ public:
     int menu_click_pageCommand();
     int menu_click_defCommand();
     int menu_automodeCommand();
+    int menu_waveonCommand();
+    int menu_waveoffCommand();
     int lsp2Command();
     int lspCommand();
     int loopbgmstopCommand();
