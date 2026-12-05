@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Parcelable;
@@ -24,6 +25,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -67,6 +69,17 @@ public class FolderPickerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        // Same as MainActivity: enforced edge-to-edge ignores the
+        // windowLightStatusBar theme attribute, so the status/nav bar
+        // icon appearance is set explicitly.
+        boolean night = (getResources().getConfiguration().uiMode
+                        & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat insetsController =
+                        WindowCompat.getInsetsController(getWindow(),
+                                        getWindow().getDecorView());
+        insetsController.setAppearanceLightStatusBars(!night);
+        insetsController.setAppearanceLightNavigationBars(!night);
         setContentView(R.layout.activity_folder_picker);
         applyInsets();
 

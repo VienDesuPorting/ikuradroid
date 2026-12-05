@@ -8,6 +8,7 @@ import android.Manifest;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -38,6 +39,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -65,6 +67,19 @@ public class MainActivity extends AppCompatActivity
 
                 // Edge-to-edge on every supported version.
                 WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                // With enforced edge-to-edge (targetSdk 35) the legacy
+                // windowLightStatusBar theme attribute is ignored, so
+                // the status bar icon appearance must be set here -
+                // the default white text was invisible on the light
+                // theme. Same for the navigation bar below.
+                boolean night = (getResources().getConfiguration().uiMode
+                                & Configuration.UI_MODE_NIGHT_MASK)
+                                == Configuration.UI_MODE_NIGHT_YES;
+                WindowInsetsControllerCompat insetsController =
+                                WindowCompat.getInsetsController(getWindow(),
+                                                getWindow().getDecorView());
+                insetsController.setAppearanceLightStatusBars(!night);
+                insetsController.setAppearanceLightNavigationBars(!night);
                 setContentView(R.layout.main);
                 applyInsets();
 
