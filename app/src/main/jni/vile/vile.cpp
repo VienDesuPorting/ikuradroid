@@ -1161,10 +1161,39 @@ void ViLE::RunEngine(EngineVN *engine){
                                 }
                                 if(plan_n){
                                         SDL_Event down,up;
+                                        // IKURADROID_AUTODRIVE_FINGER replays
+                                        // the plan as Android-style finger
+                                        // events (FINGERDOWN hover + FINGERUP
+                                        // click, viewport-relative norms like
+                                        // SDL's renderer event watch produces)
+                                        // instead of mouse clicks - headless
+                                        // runs can exercise the exact device
+                                        // input path.
+                                        bool finger=getenv(
+                                                "IKURADROID_AUTODRIVE_FINGER")!=0;
                                         for(int n=0;n<2000;n++){
                                                 SDL_Delay(300);
                                                 SDL_zero(down);
                                                 SDL_zero(up);
+                                                if(finger){
+                                                        down.type=SDL_FINGERDOWN;
+                                                        down.tfinger.touchId=1;
+                                                        down.tfinger.fingerId=1;
+                                                        down.tfinger.x=plan[n%plan_n][0]/640.0f;
+                                                        down.tfinger.y=plan[n%plan_n][1]/480.0f;
+                                                        down.tfinger.pressure=1.0f;
+                                                        SDL_PushEvent(&down);
+                                                        SDL_Delay(60);
+                                                        SDL_zero(up);
+                                                        up.type=SDL_FINGERUP;
+                                                        up.tfinger.touchId=1;
+                                                        up.tfinger.fingerId=1;
+                                                        up.tfinger.x=down.tfinger.x;
+                                                        up.tfinger.y=down.tfinger.y;
+                                                        up.tfinger.pressure=1.0f;
+                                                        SDL_PushEvent(&up);
+                                                        continue;
+                                                }
                                                 down.type=SDL_MOUSEBUTTONDOWN;
                                                 down.button.button=SDL_BUTTON_LEFT;
                                                 down.button.x=plan[n%plan_n][0];

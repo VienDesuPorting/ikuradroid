@@ -41,6 +41,43 @@ struct WILLANIMATION {
 	bool visible[100];				//!< Visibility for each frame
 	Uint16 entries[100][402];		//!< Unknown binary blobs
 
+	// The loaders only parse the slots that physically fit the
+	// .ANM file (CP's RU release ships 8329-byte menu .ANMs = 10 slots
+	// of the 100 the arrays hold), and the legacy loader (LoadAnimation,
+	// the menuan/charan path) initialized NOTHING - the slot tail was
+	// raw heap garbage. Readers guard on anim_count[slot] > 0, which
+	// garbage happily passes: CP's CHARSEL/CGMODE/BGMMODE scripts arm
+	// blinks on slots 10..22 (beyond the file!), so a garbage-positive
+	// count armed a phantom program that walked garbage frame/hold
+	// tables - wrong button art, blinks that never finish (a 0x9A9A9A9A
+	// hold is 26 years) and, observed once, a MAINMENU that released
+	// its GUI wait and walked into the exit branch with no click. The
+	// PC original zeroes its slot tables, so an unparsed slot reads as
+	// empty everywhere: the arm guard fails and the button works
+	// without the flash, exactly like the original.
+	WILLANIMATION(){
+		frames=0;
+		SDL_zero(visible);
+		SDL_zero(entries);
+		SDL_zero(anim_loop);
+		SDL_zero(anim_frames);
+		SDL_zero(anim_times);
+		SDL_zero(anim_count);
+		active_slot=-1;
+		pc=0;
+		track_start=0;
+		next_tick=0;
+		playing=0;
+		last_index=0;
+		voice_slot=-1;
+		voice_playing=0;
+		voice_track_start=0;
+		voice_next_tick=0;
+		voice_last_index=0;
+		masked=false;
+		sprite_visible=false;
+	}
+
 	// ANM playback state (LMM). PC ground truth (Hex-Rays anm_load
 	// 0x40BB50 + evaluator 0x401AA0): the .ANM body after the 9-byte
 	// name is 100 slots of 804 bytes; each slot is
