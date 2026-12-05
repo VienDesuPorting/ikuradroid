@@ -10,7 +10,11 @@
      clipToOutline crops the full-bleed cover to the rounded corners.
      The root height is wrap_content - it once was match_parent, which
      stretched every tile over the whole list (one visible "row", dead
-     tap zones, rows lost off-screen). -->
+     tap zones, rows lost off-screen). The title always reserves two
+     lines (minLines): a one-line title used to make its tile shorter
+     than its two-line neighbours (Higanbana / Umineko Chiru), so the
+     row bottoms drifted apart; the fixed block keeps every card in
+     the grid the same height. -->
 
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -52,6 +56,7 @@
                     android:id="@+id/tv_recycler_item"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:minLines="2"
                     android:maxLines="2"
                     android:ellipsize="end"
                     android:textAppearance="?attr/textAppearanceTitleSmall"
