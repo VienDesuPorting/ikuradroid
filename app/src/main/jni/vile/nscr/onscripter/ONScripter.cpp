@@ -373,6 +373,34 @@ void ONScripter::setFontFile(const char* filename)
     setStr(&default_font, filename);
 }
 
+/*! Launcher video hook support (ons_glue.cpp): the centered rect the
+    scaled game surface occupies in device pixels - an external player
+    presents its movie to the same spot the game itself draws to. */
+SDL_Rect ONScripter::getGameRect()
+{
+    SDL_Rect r;
+    r.x = (device_width - screen_device_width) / 2;
+    r.y = (device_height - screen_device_height) / 2;
+    r.w = screen_device_width;
+    r.h = screen_device_height;
+    return r;
+}
+
+/*! Reads a script resource through the engine's own archive reader,
+    so loose and archive-packed movie files both reach the video hook.
+    The caller owns the returned buffer (delete[]). */
+unsigned char* ONScripter::readFile(const char* name, unsigned long* length)
+{
+    *length = 0;
+    size_t len = script_h.cBR->getFileLength(name);
+    if (len == 0)
+        return NULL;
+    unsigned char* buffer = new unsigned char[len];
+    script_h.cBR->getFile(name, buffer);
+    *length = (unsigned long)len;
+    return buffer;
+}
+
 void ONScripter::setRegistryFile(const char* filename)
 {
     setStr(&registry_file, filename);

@@ -121,6 +121,17 @@ public:
     int getSkip() { return automode_flag ? 2 : ((skip_mode & SKIP_NORMAL) ? 1 : 0); };
     AnimationInfo* getSMPEGInfo() { return smpeg_info; };
 
+    // Launcher video hook (ons_glue.cpp playVideoAndroid): the engine's
+    // own renderer plus the letterboxed device rect its scaled game
+    // surface presents to, so an external player can land the movie on
+    // the very same spot, and script resource reads through the
+    // engine's own archive reader (loose or packed movie files).
+    SDL_Renderer* getRenderer() { return renderer; };
+    int getDeviceWidth() { return device_width; };
+    int getDeviceHeight() { return device_height; };
+    SDL_Rect getGameRect();
+    unsigned char* readFile(const char* name, unsigned long* length);
+
     int openScript();
     int init();
 

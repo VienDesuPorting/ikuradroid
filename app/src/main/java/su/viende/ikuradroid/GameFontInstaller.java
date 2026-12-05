@@ -23,11 +23,22 @@ import java.io.OutputStream;
  * never touched; the selected face replaces only a default.ttf that is
  * provably one of the bundled faces (the byte-length check in
  * installSelectedFont), so anything placed by hand keeps winning.
+ *
+ * ONScripter titles are the exception (ensureOnsFont): default.ttf is
+ * the game's channel there - Russian translations ship one, and its
+ * presence feeds the engine's CP1251 encoding heuristic - so the
+ * selected face goes in as ikura_font.ttf, which the runtime prefers
+ * over the game's own default.ttf.
  */
 public final class GameFontInstaller {
 
     /** Installed name of the selected face (see the class comment). */
     private static final String DEFAULT_FONT = "default.ttf";
+
+    /** Selected-face name for ONScripter titles: default.ttf is the
+     * game's channel there (see ensureOnsFont), so the launcher keeps
+     * its own reserved file, which the runtime prefers. */
+    private static final String ONS_FONT = "ikura_font.ttf";
 
     // Engine-bundled face for DRS story text (Kana): metric-compatible with
     // Times New Roman so line wraps match the PC original. Installed on
@@ -53,6 +64,10 @@ public final class GameFontInstaller {
         if (!dir.isDirectory())
             return;
         try {
+            if ("NScripter".equals(GameLibrary.detectEngine(dir))) {
+                ensureOnsFont(context, dir);
+                return;
+            }
             // DRS story face: our own asset, installed whenever missing
             installAsset(context, dir, ASSET_SERIF);
             if (hasFontOtherThanOurs(dir))
@@ -60,6 +75,34 @@ public final class GameFontInstaller {
             installSelectedFont(context, dir);
         } catch (Exception e) {
             // Non-fatal: without the font the engine behaves exactly as before
+        }
+    }
+
+    /**
+     * ONScripter channel. default.ttf belongs to the game there:
+     * Russian translations ship one, and its very presence feeds the
+     * engine-side CP1251 heuristic (ons_detect_encoding) - so the
+     * selected face goes in as ikura_font.ttf, which the runtime
+     * prefers over default.ttf (ONScripterRun in ons_glue.cpp). A
+     * default.ttf that is provably one of our bundled faces is a
+     * leftover from earlier builds (an older build wrote one into any folder
+     * without its own font) and is removed: it would feed the engine
+     * a stale face and poison the encoding heuristic for vanilla
+     * Japanese folders.
+     */
+    private static void ensureOnsFont(Context context, File dir) throws Exception {
+        String asset = AppSettings.fontAsset(AppSettings.getFont(context));
+        if (asset != null) {
+            File out = new File(dir, ONS_FONT);
+            if (!(out.exists() && out.length() > 0
+                            && out.length() == assetLength(context, asset))) {
+                copy(context.getAssets().open(asset), out);
+            }
+        }
+        File legacy = new File(dir, DEFAULT_FONT);
+        if (legacy.exists() && legacy.length() > 0
+                        && isManagedLength(context, legacy.length())) {
+            legacy.delete();
         }
     }
 
@@ -117,10 +160,11 @@ public final class GameFontInstaller {
         return false;
     }
 
-    /** True for the two file names the installer writes itself. */
+    /** True for the file names the installer writes itself. */
     private static boolean isManagedName(String name) {
         return name.equalsIgnoreCase(DEFAULT_FONT)
-                        || name.equalsIgnoreCase(ASSET_SERIF);
+                        || name.equalsIgnoreCase(ASSET_SERIF)
+                        || name.equalsIgnoreCase(ONS_FONT);
     }
 
     /** True when a byte length belongs to one of the bundled font faces. */

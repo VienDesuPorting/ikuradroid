@@ -294,6 +294,14 @@ int ONScripter::playMPEG(const char* filename, bool click_flag, bool loop_flag, 
     delete[] absolute_filename;
 #endif
 
+#ifdef ANDROID
+    /* The launcher plays both movie commands through its own blocking
+       pl_mpeg player (ons_glue.cpp playVideoAndroid); SMPEG is not
+       built on Android. playAVI below has the same early-out. */
+    playVideoAndroid(filename);
+    return 0;
+#endif
+
     int ret = 0;
 #if defined(USE_SMPEG)
     stopSMPEG();

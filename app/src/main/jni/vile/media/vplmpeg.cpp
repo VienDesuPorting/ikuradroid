@@ -21,9 +21,15 @@
  *   - Streams without audio (or with an unsupported mixer spec) fall
  *     back to wall-clock pacing.
  *
- * Frames go YUV -> RGBA -> EDLTexture and are presented through the
- * engine renderer, so the logical viewport letterbox applies to video
- * the same way it applies to every widget. plm_frame_to_rgba leaves
+ * Frames go YUV -> RGBA and are presented to whichever renderer the
+ * caller targets - the engine renderer by default, so the logical
+ * viewport letterbox applies to video the same way it applies to
+ * every widget; the ONScripter runtime passes its own renderer
+ * instead, because it owns its window. The frame goes up through one
+ * streaming texture kept for the whole playback - the old per-frame
+ * EDLTexture recreated the texture every frame and also recoloured
+ * cyan pixels transparent, neither of which survives the retarget.
+ * plm_frame_to_rgba leaves
  * the alpha byte untouched, so the frame buffer is primed to opaque
  * once before playback - the texture is blended, and alpha 0 would
  * render the whole video invisible. A finger release, mouse button or
@@ -89,7 +95,8 @@ typedef struct{
         int vw;                                 //!< Video width
         int vh;                                 //!< Video height
         SDL_Surface *surface;                   //!< Wraps the rgba buffer
-        EDLTexture *texture;                    //!< Upload path to the renderer
+        SDL_Texture *texture;                   //!< Streaming upload path for the frames
+        SDL_Renderer *renderer;                 //!< Target the frames present to
         SDL_Rect rect;                          //!< Destination within the game screen
         bool audiook;                           //!< Mixer hook active
         int streamrate;                         //!< Stream samplerate
@@ -244,16 +251,16 @@ static void plm_water_marks(PLM_RING *ring,Uint32 hwstartb,Uint32 hwmaxb,
 static void video_decode_cb(plm_t *plm,plm_frame_t *frame,void *user){
         (void)plm;
         PLM_PLAYBACK *pb=(PLM_PLAYBACK*)user;
-        if (!pb->texture){
+        if (!pb->texture || !pb->renderer){
                 return;
         }
         plm_frame_to_rgba(frame,pb->rgba,pb->vw*4);
-        pb->texture->loadFromSurface(pb->surface);
-        SDL_SetRenderDrawColor(EDLRenderer,0,0,0,255);
-        SDL_RenderClear(EDLRenderer);
-        SDL_SetRenderTarget(EDLRenderer,NULL);
-        pb->texture->render(NULL,&pb->rect);
-        SDL_RenderPresent(EDLRenderer);
+        SDL_UpdateTexture(pb->texture,NULL,pb->rgba,pb->vw*4);
+        SDL_SetRenderDrawColor(pb->renderer,0,0,0,255);
+        SDL_RenderClear(pb->renderer);
+        SDL_SetRenderTarget(pb->renderer,NULL);
+        SDL_RenderCopy(pb->renderer,pb->texture,NULL,&pb->rect);
+        SDL_RenderPresent(pb->renderer);
 }
 
 /*! \brief Converts decoded float samples to S16 and queues them */
@@ -316,7 +323,12 @@ static void audio_decode_cb(plm_t *plm,plm_samples_t *samples,void *user){
 }
 
 bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int ScreenH){
-        if (!Resource){
+        return VideoPLMPEG_PlayTo(EDLRenderer,Resource,Dest,ScreenW,ScreenH);
+}
+
+/*! \brief Same playback, but onto a caller-owned renderer (see vplmpeg.h) */
+bool VideoPLMPEG_PlayTo(SDL_Renderer *Renderer,RWops *Resource,const SDL_Rect *Dest,int ScreenW,int ScreenH){
+        if (!Resource || !Renderer){
                 return false;
         }
 
@@ -392,7 +404,12 @@ bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int Scree
                 plm_destroy(plm);
                 return false;
         }
-        pb.texture=EDL_CreateTexture(vw,vh);
+        pb.renderer=Renderer;
+        pb.texture=SDL_CreateTexture(Renderer,SDL_PIXELFORMAT_RGBA32,
+                        SDL_TEXTUREACCESS_STREAMING,vw,vh);
+        if (pb.texture){
+                SDL_SetTextureBlendMode(pb.texture,SDL_BLENDMODE_BLEND);
+        }
 
         plm_set_video_decode_callback(plm,video_decode_cb,&pb);
         plm_set_audio_decode_callback(plm,audio_decode_cb,&pb);
@@ -604,7 +621,7 @@ bool VideoPLMPEG_Play(RWops *Resource,const SDL_Rect *Dest,int ScreenW,int Scree
 
         LogVerbose("Video: finished (skipped=%d)",skipped?1:0);
 
-        delete pb.texture;
+        SDL_DestroyTexture(pb.texture);
         SDL_FreeSurface(pb.surface);
         free(pb.rgba);
         plm_destroy(plm);

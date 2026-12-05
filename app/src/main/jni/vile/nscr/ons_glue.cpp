@@ -4,10 +4,18 @@
  * libikuradroid.so next to ViLE's own SDL_main) with a plain function
  * interface. The startup sequence mirrors the ANDROID branch of
  * SDL_main: enableButtonShortCut -> openScript -> init -> executeLabel.
+ *
+ * Also hosts the launcher-side integrations: the stderr mirror into
+ * the shared ikuradroid_log.txt, the selected-font channel
+ * ikura_font.ttf and the blocking MPEG-1 player the fork's
+ * playAVI/playMPEG hand their movie files to.
  */
 #include "ons_glue.h"
 #include "ONScripter.h"
 #include "Encoding.h"
+#include "../common/log.h"
+#include "../media/vplmpeg.h"
+#include "../res/rwops.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +23,6 @@
 #include <errno.h>
 #include <pthread.h>
 
-#include <android/log.h>
 #include <jni.h>
 
 /* Upstream ONScripter reports its runtime problems (undefined effects,
@@ -35,10 +42,18 @@ static int ons_real_stderr_fd = -1;
 
 static void ons_log_line(const char *line)
 {
+#ifdef ANDROID
+    /* LogError mirrors the line into logcat (tag ikuradroid) and
+     * appends it to the shared ikuradroid_log.txt (the fork's
+     * stderr used to be logcat-only, so its problems never reached
+     * the file the launcher collects from the user). */
+    LogError("ONS_STDERR: %s", line);
+#else
     if (ons_real_stderr_fd >= 0)
         dprintf(ons_real_stderr_fd, "W/ONS_STDERR: %s\n", line);
     else
-        __android_log_print(ANDROID_LOG_WARN, "ONS_STDERR", "%s", line);
+        printf("W/ONS_STDERR: %s\n", line);
+#endif
 }
 
 static void *ons_stderr_reader(void *arg)
@@ -94,8 +109,8 @@ static void ons_redirect_stderr()
         pthread_detach(tid);
     else
         close(fds[0]);
-    __android_log_print(ANDROID_LOG_INFO, "ONS",
-                        "engine stderr is now mirrored to logcat (tag ONS_STDERR)");
+    LogMessage("ONS: engine stderr mirror armed"
+               " (ONS_STDERR lines go to the shared log)");
 }
 
 /* Java save/load bridge: the M3 menu needs to know that the ONScripter
@@ -103,6 +118,11 @@ static void ons_redirect_stderr()
  * pointer (javabridge.h), but ONScripter never creates one, so the glue
  * keeps its own flag around the executeLabel() run. */
 bool g_ons_runtime_active = false;
+
+/* The running ONScripter session. The video hook fires from inside
+ * executeLabel() and needs the engine's renderer, its archive reader
+ * and its screen metrics; playAVI only passes the file name. */
+static ONScripter *g_ons_instance = 0;
 
 static bool ons_readable(const char *dir, const char *name)
 {
@@ -181,13 +201,12 @@ static int ons_detect_encoding(const char *dir)
             code = Encoding::CODE_CP932;
             how = "fallback";
         }
-        __android_log_print(ANDROID_LOG_INFO, "ONS",
-            "encoding probe via %s (%zu bytes): %s <- %s", names[i], len,
+        LogMessage("ONS: encoding probe via %s (%zu bytes): %s <- %s",
+            names[i], len,
             code == Encoding::CODE_CP1251 ? "cp1251" : "cp932", how);
         return code;
     }
-    __android_log_print(ANDROID_LOG_WARN, "ONS",
-        "encoding probe: no script file found, defaulting to cp932");
+    LogError("ONS: encoding probe: no script file found, defaulting to cp932");
     return Encoding::CODE_CP932;
 }
 
@@ -218,47 +237,86 @@ int ONScripterRun(const char *dir)
      * process after a game quits, and ONScripter keeps engine-wide
      * state in its members. */
     ONScripter *ons = new ONScripter();
+    g_ons_instance = ons;
 
     ons->enableButtonShortCut();
     if (dir && dir[0]) {
         ons->setArchivePath(dir);
         ons->setSaveDir(dir);
+        /* Launcher font channel: the face selected in the
+         * launcher settings is installed as ikura_font.ttf and wins
+         * over the game's own default.ttf - that name belongs to the
+         * game there (Russian translations ship one, and its presence
+         * feeds the CP1251 heuristic in the encoding probe), so the
+         * launcher keeps a reserved file next to it. */
+        if (ons_readable(dir, "ikura_font.ttf")) {
+            char fontpath[1200];
+            snprintf(fontpath, sizeof(fontpath), "%s/ikura_font.ttf", dir);
+            ons->setFontFile(fontpath);
+            LogMessage("ONS: launcher font %s", fontpath);
+        }
     }
     int enc_code = ons_detect_encoding(dir);
     ons->setEncoding(enc_code);
-    __android_log_print(ANDROID_LOG_INFO, "ONS",
-        "setEncoding -> %d (%s)", enc_code,
+    LogMessage("ONS: setEncoding -> %d (%s)", enc_code,
         enc_code == Encoding::CODE_CP1251 ? "cp1251" :
         enc_code == Encoding::CODE_UTF8 ? "utf-8" : "cp932");
 
     if (ons->openScript()) {
-        __android_log_print(ANDROID_LOG_ERROR, "ONS", "openScript failed");
+        LogError("ONS: openScript failed");
         return -1;
     }
     if (ons->init()) {
-        __android_log_print(ANDROID_LOG_ERROR, "ONS", "init failed");
+        LogError("ONS: init failed");
         return -2;
     }
     g_ons_runtime_active = true;
     ons->executeLabel();
     g_ons_runtime_active = false;
+    g_ons_instance = 0;
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
-    __android_log_print(ANDROID_LOG_INFO, "ONS", "executeLabel returned");
+    LogMessage("ONS: executeLabel returned");
     return 0;
 }
 
-/* Android video hook: ONScripter_sound.cpp's playAVI() calls this under
- * ANDROID. The original definition sits in onscripter_main.cpp, which is
- * not linked into libikuradroid.so (SDL_main clash), so the stub from the
- * ONScripterRU Android port is replicated here: log and return. playAVI() returns
- * immediately afterwards, hence the script skips the movie without
- * waiting; wiring the real pipeline (pl_mpeg / EDLTexture) is a task for
- * the video phase. */
+/* Android video hook: ONScripter_sound.cpp's playMPEG()/playAVI() call
+ * this under ANDROID. The original definition sits in
+ * onscripter_main.cpp, which is not linked into libikuradroid.so
+ * (SDL_main clash), so the launcher provides it here. NScripter movies
+ * are plain MPEG-1 System Streams (*.mpeg, usually loose next to the
+ * script - unlike Will's .dat windows; playMPEG/playAVI have already
+ * verified the file through the engine reader), so they go through
+ * the same blocking pl_mpeg pipeline the Will engine uses - onto the
+ * ONScripter runtime's own renderer, which owns the screen while it
+ * runs, letterboxed into the same device rect the game surface
+ * presents to. Blocks until the movie ends, the user skips it or the
+ * app goes to the background, exactly like playAVI on a PC build. */
 extern "C" void playVideoAndroid(const char* filename)
 {
-    __android_log_print(ANDROID_LOG_WARN, "ONS",
-        "playVideoAndroid: video playback not supported yet (filename='%s')",
-        filename ? filename : "(null)");
+    if (!g_ons_instance || !filename || !filename[0]) {
+        LogError("ONS: video hook fired without a runtime");
+        return;
+    }
+    SDL_Renderer *renderer = g_ons_instance->getRenderer();
+    unsigned long length = 0;
+    unsigned char *data = g_ons_instance->readFile(filename, &length);
+    if (!renderer || !data) {
+        LogError("ONS: video '%s' not found through the engine reader",
+                 filename);
+        return;
+    }
+    RWops video;
+    if (video.OpenRAM((char*)data, (int)length, false)) {
+        SDL_Rect dest = g_ons_instance->getGameRect();
+        LogMessage("ONS: playing video '%s' (%lu bytes)", filename, length);
+        VideoPLMPEG_PlayTo(renderer, &video, &dest,
+                        g_ons_instance->getDeviceWidth(),
+                        g_ons_instance->getDeviceHeight());
+    }
+    else {
+        LogError("ONS: video '%s': buffer rejected", filename);
+    }
+    delete[] data;
 }
 
 /* True while an ONScripter game is on screen. SDLActivity's M3 menu
