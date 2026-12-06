@@ -1,0 +1,268 @@
+/* OpenBGI dispatch glue: the content probe and the runtime handover.
+ *
+ * The probe never trusts the file name: a folder counts as
+ * BGI/Ethornell when it carries a data set the embedded runtime can
+ * actually boot, in any of the three layouts the vendored core reads
+ * (openbgi/src/fs/: arc.c, arcread.c - the archive manager chain over
+ * PackFile / BURIKO ARC20 volumes, nested data.xp containers included;
+ * voldir.c - the plain folder):
+ *
+ *   packed    - a data.xp container whose header is a real archive
+ *               (the retail layout);
+ *   loose     - *.arc volumes with real BGI archive headers next to
+ *               each other (the unpacked layout of localizations;
+ *               Sakura no Uta RU ships like this);
+ *   extracted - a system/ directory holding ipl._bp (a fully
+ *               unpacked data set, the folder the engine boots when
+ *               no archive answers the name).
+ *
+ * Every archive header is content-checked by hand here - the
+ * "PackFile    " magic of BGI v1.69+ or the "BURIKO ARC20" magic of
+ * BGI v1.614, a plausible entry table, a non-empty first entry name
+ * (the two formats the vendored readers take, src/fs/arcread.c and
+ * src/include/bgi/arcread.h). A folder that fails every check leaves
+ * the ViLE probe chain like any unknown folder, while the Java-side
+ * signatures in GameLibrary keep the tile visible - the engine
+ * decides.
+ *
+ * BGIDroidRun hands the folder to the embedded runtime through
+ * OBGIHost_Run (bgi/openbgi_host.c): the API host of the vendored
+ * core - clocks, files, fonts, the SDL window/audio/input, the frame
+ * loop of openbgi/include/openbgi.h. The ONScripter handover in
+ * vile.cpp is the pattern.
+ *
+ * The log channel: the engine log (openbgi.log) moves next to the
+ * shared launcher log (Cfg::System::Logfile, the --logfile argument
+ * pointing into the app-private external files dir) - game folders
+ * are read-only on Android, a log next to the game silently
+ * disappears. Without --logfile (desktop checks) the host falls back
+ * to the legacy game-folder log.
+ */
+#include "bgi_glue.h"
+#include "../common/log.h"
+#include "../common/cfg.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <dirent.h>
+
+/* Embedded host entry (bgi/openbgi_host.c, C): the engine lifecycle
+ * stays on the C side of the seam, next to the vendored core. The
+ * second argument is the log channel path (NULL/empty = legacy
+ * openbgi.log next to the game). */
+extern "C" int OBGIHost_Run(const char *game_dir, const char *log_path);
+
+static bool bgi_readable(const char *dir, const char *name)
+{
+    char path[1024];
+    if (dir && dir[0])
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+    else
+        snprintf(path, sizeof(path), "%s", name);
+    FILE *fp = fopen(path, "rb");
+    if (fp) {
+        fclose(fp);
+        return true;
+    }
+    return false;
+}
+
+/* Archive header constants shared with the vendored readers: the
+ * magics and entry layouts of the core's own archive readers
+ * (src/fs/arcread.c: PACKFILE_MAGIC; src/include/bgi/arcread.h: the
+ * ARC20 index). Both headers are 16 bytes - a 12-byte magic followed
+ * by a uint32 LE entry count - and both readers bound the count
+ * (VFS-era caps of 8192 kept here as the plausible range). Checked by
+ * hand so the probe never reaches into the engine objects: pulling
+ * openbgi-core into the .so before anything runs would defeat its
+ * archive link (vile/Android.mk). */
+#define BGI_PACKFILE_MAGIC  "PackFile    "  /* 12 bytes: 8 + 4 spaces */
+#define BGI_ARC20_MAGIC     "BURIKO ARC20"  /* 12 bytes */
+#define BGI_HEADER_SIZE     16
+#define BGI_MAX_ENTRIES     8192
+
+static uint32_t bgi_read_u32le(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Validates one open BGI archive file - a packed data.xp container or
+ * a loose .arc volume, the header layout is the same: a 12-byte magic
+ * ("PackFile    " of BGI v1.69+ or "BURIKO ARC20" of BGI v1.614)
+ * followed by a uint32 LE entry count. Returns the layout name for
+ * the accept log, NULL with a verbose breadcrumb for every reject
+ * reason (a random or truncated blob fails right here). */
+static const char *bgi_check_archive(FILE *fp, const char *what)
+{
+    unsigned char header[BGI_HEADER_SIZE];
+    if (fseek(fp, 0, SEEK_SET) != 0 ||
+            fread(header, 1, sizeof(header), fp) != sizeof(header)) {
+        LogVerbose("Probing for BGI: %s is shorter than an archive"
+                   " header", what);
+        return NULL;
+    }
+
+    const char *layout = NULL;
+    size_t entry_size = 0;
+    if (memcmp(header, BGI_PACKFILE_MAGIC, 12) == 0) {
+        layout = "PackFile";
+        entry_size = 32;
+    }
+    else if (memcmp(header, BGI_ARC20_MAGIC, 12) == 0) {
+        layout = "BURIKO ARC20";
+        entry_size = 128;
+    }
+    else {
+        LogVerbose("Probing for BGI: %s: magic is neither PackFile"
+                   " nor BURIKO ARC20", what);
+        return NULL;
+    }
+
+    uint32_t count = bgi_read_u32le(header + 12);
+    if (count < 1 || count > BGI_MAX_ENTRIES) {
+        LogVerbose("Probing for BGI: %s (%s): implausible entry"
+                   " count %u", what, layout, count);
+        return NULL;
+    }
+
+    /* The file must be long enough for the header plus every entry. */
+    if (fseek(fp, 0, SEEK_END) != 0)
+        return NULL;
+    long fsize = ftell(fp);
+    if (fsize < (long)(BGI_HEADER_SIZE + count * entry_size)) {
+        LogVerbose("Probing for BGI: %s (%s): truncated: %ld bytes"
+                   " cannot hold %u entries", what, layout, fsize, count);
+        return NULL;
+    }
+
+    /* The first entry must carry a name. */
+    unsigned char first[16];
+    if (fseek(fp, BGI_HEADER_SIZE, SEEK_SET) == 0 &&
+            fread(first, 1, sizeof(first), fp) == sizeof(first) &&
+            first[0] != 0) {
+        return layout;
+    }
+    LogVerbose("Probing for BGI: %s (%s): no readable first entry"
+               " name", what, layout);
+    return NULL;
+}
+
+/* Case-insensitive ".arc" suffix (ASCII) - the volume names arrive
+ * from Windows installs with arbitrary case ("DATA01000.ARC"). */
+static bool bgi_has_arc_suffix(const char *name)
+{
+    size_t len = strlen(name);
+    if (len < 4)
+        return false;
+    const char *t = name + len - 4;
+    return t[0] == '.' &&
+           (t[1] == 'a' || t[1] == 'A') &&
+           (t[2] == 'r' || t[2] == 'R') &&
+           (t[3] == 'c' || t[3] == 'C');
+}
+
+bool BGIDroidProbe(const char *dir)
+{
+    char path[1024];
+
+    /* Packed retail layout: data.xp must carry a real archive header.
+     * A data.xp failing the check does not end the probe - a
+     * mod-unpacked folder may keep a dead container around next to
+     * live volumes, exactly the layout the archive manager chain
+     * serves by its loose-first order. */
+    if (bgi_readable(dir, "data.xp")) {
+        if (dir && dir[0])
+            snprintf(path, sizeof(path), "%s/data.xp", dir);
+        else
+            snprintf(path, sizeof(path), "data.xp");
+        FILE *fp = fopen(path, "rb");
+        if (fp) {
+            const char *layout = bgi_check_archive(fp, "data.xp");
+            fclose(fp);
+            if (layout != NULL) {
+                LogVerbose("Probing for BGI: packed data.xp accepted"
+                           " (%s layout)", layout);
+                return true;
+            }
+        }
+    }
+    else {
+        LogVerbose("Probing for BGI: no data.xp in %s", dir ? dir : ".");
+    }
+
+    /* Loose-volume layout: .arc volumes next to each other, no
+     * container - the unpacked/modded layout of localizations
+     * (Sakura no Uta RU ships like this). Any *.arc with a real BGI
+     * archive header accepts the folder (the boot volume system.arc
+     * among them). Non-BGI .arc files - the Will family's
+     * rio.arc/chip.arc - fail the magic check and the folder falls
+     * through to the ViLE probe chain as before. */
+    const char *scan = (dir && dir[0]) ? dir : ".";
+    DIR *d = opendir(scan);
+    if (d != NULL) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (!bgi_has_arc_suffix(ent->d_name))
+                continue;
+            if (dir && dir[0])
+                snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+            else
+                snprintf(path, sizeof(path), "%s", ent->d_name);
+            FILE *fp = fopen(path, "rb");
+            if (fp == NULL)
+                continue;
+            const char *layout = bgi_check_archive(fp, ent->d_name);
+            fclose(fp);
+            if (layout != NULL) {
+                LogVerbose("Probing for BGI: loose volume %s accepted"
+                           " (%s layout)", ent->d_name, layout);
+                closedir(d);
+                return true;
+            }
+        }
+        closedir(d);
+    }
+
+    /* Extracted layout: no archives at all, the data set unpacked into
+     * directories. The engine resolves the boot archive's name as a
+     * folder, so system/ipl._bp is the one marker that identifies a
+     * runnable extraction. */
+    if (bgi_readable(dir, "system/ipl._bp")) {
+        LogVerbose("Probing for BGI: extracted system/ipl._bp accepted");
+        return true;
+    }
+
+    LogVerbose("Probing for BGI: no BGI data set in %s (no data.xp,"
+               " no BGI .arc volume, no system/ipl._bp)", dir ? dir : ".");
+    return false;
+}
+
+int BGIDroidRun(const char *dir)
+{
+    /* The log channel: park the engine log next to the shared launcher
+     * log. Cfg::System::Logfile arrives as --logfile and points into
+     * the app-private external files dir (SDLActivity getArguments);
+     * its directory is the writable zone the settings screen collects
+     * logs from. Empty on desktop checks - the host then keeps the
+     * legacy openbgi.log next to the game. */
+    char logpath[1024];
+    logpath[0] = '\0';
+    const char *shared = Cfg::System::Logfile.length()
+                         ? Cfg::System::Logfile.c_str() : NULL;
+    if (shared && shared[0]) {
+        const char *slash = strrchr(shared, '/');
+        if (slash && slash != shared)
+            snprintf(logpath, sizeof(logpath), "%.*s/openbgi.log",
+                     (int)(slash - shared), shared);
+    }
+
+    LogMessage("BGI: OpenBGI runtime takes over: %s", dir ? dir : "(cwd)");
+    int retval = OBGIHost_Run(dir, logpath[0] ? logpath : NULL);
+    if (retval)
+        LogError("BGI: OpenBGI runtime finished with code %d: %s",
+                 retval, dir ? dir : "(null)");
+    else
+        LogMessage("BGI: OpenBGI runtime finished cleanly");
+    return retval;
+}

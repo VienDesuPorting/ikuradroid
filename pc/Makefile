@@ -62,7 +62,7 @@ BUILD := build
 # external/hq*, which the Android build does not compile either;
 # external/xbrz is compiled on both sides).
 DIRS := . common crowd crowd/tokimeki crowd/xchange1 crowd/xchange3 \
-        cware cware/dividead external/xbrz dialogs engine \
+        cware cware/dividead external/xbrz dialogs engine bgi \
         ikura ikura/catgirl ikura/Heartdr ikura/virgin ikura/crescendo \
         ikura/hitomi ikura/idols ikura/kana ikura/kanaoka ikura/sagara \
         ikura/snow jast media res res/archives res/converters testing \
@@ -91,6 +91,22 @@ OBJS += $(foreach tu,$(ONS_TUS),$(BUILD)/obj/nscr/onscripter/$(tu).o)
 # ONScripter-Droid C parts (mirrors vile/nscr/Android.mk static libraries)
 OBJS += $(patsubst $(VILE)/nscr/bzip2/%.c,$(BUILD)/obj/nscr/bzip2/%.o,$(wildcard $(VILE)/nscr/bzip2/*.c))
 OBJS += $(BUILD)/host_stubs.o
+
+# OpenBGI (BGI/Ethornell): the vendored public core (bgi/openbgi), the
+# embedded API host (bgi/openbgi_host.c) and the glue (bgi_glue.cpp,
+# which the DIRS wildcard above already collects). The core is plain
+# C99 and compiles like the upstream `make lib`: its two include roots,
+# the in-tree stb Vorbis decoder, FreeType as the rasteriser (the
+# system's on the desktop stand; the Android build compiles the tree's
+# own copy). The host adds the SDL headers.
+OBGI := $(VILE)/bgi/openbgi
+OBGI_DIRS := base fs core asm scn bpc vm wait sys sys/install sysobj gfx \
+             gfx/background gfx/mgr gfx/particle gfx/window gfx/text \
+             snd snd/bw snd/wm dbg dbg/views ui
+OBGI_OBJS := $(patsubst $(OBGI)/src/%.c,$(BUILD)/obj/bgi/openbgi/src/%.o,$(foreach d,$(OBGI_DIRS),$(wildcard $(OBGI)/src/$(d)/*.c)))
+OBGI_OBJS += $(BUILD)/obj/bgi/openbgi/gen/embfonts.o
+OBJS += $(OBGI_OBJS)
+OBJS += $(BUILD)/obj/bgi/openbgi_host.o
 
 # ONScripter-Droid C++ flags (mirror vile/nscr/Android.mk LOCAL_CFLAGS;
 # stubs for <jni.h>/<android/log.h> come from pc/stubs).
@@ -135,6 +151,12 @@ endif
 
 CXX      ?= g++
 CXXFLAGS ?= -O2 -g0
+FT_CFLAGS := $(shell pkg-config --cflags freetype2 2>/dev/null)
+FT_LIBS   := $(shell pkg-config --libs freetype2 2>/dev/null || echo -lfreetype)
+OBGI_CFLAGS := -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
+               -DBGI_USE_STB_VORBIS -DBGI_HAVE_FREETYPE -w \
+               -I$(OBGI)/include -I$(OBGI)/src/include $(FT_CFLAGS) \
+               -O2 -g0 $(DEPFLAGS)
 # Header dependency tracking: emit .d files beside the objects and
 # include them below. Without this, editing a class header (ebase.h,
 # renderer.h, ...) left every other TU compiled against the old class
@@ -155,7 +177,22 @@ $(BUILD)/host_stubs.o: host_stubs.c
 
 $(BUILD)/vile-pc: $(OBJS)
 >mkdir -p $(dir $@)
->$(CXX) $(OBJS) $(SDL_LIBS) -lz -lm -o $@
+>$(CXX) $(OBJS) $(SDL_LIBS) $(FT_LIBS) -lz -lm -o $@
+
+# OpenBGI core objects: the vendored tree's own rule (C99, the flags of
+# the upstream `make lib` recipe); -w keeps the stand's output readable.
+$(BUILD)/obj/bgi/openbgi/src/%.o: $(OBGI)/src/%.c
+>mkdir -p $(dir $@)
+>$(CC) $(OBGI_CFLAGS) -c $< -o $@
+
+$(BUILD)/obj/bgi/openbgi/gen/%.o: $(OBGI)/gen/%.c
+>mkdir -p $(dir $@)
+>$(CC) $(OBGI_CFLAGS) -c $< -o $@
+
+# the embedded API host: the engine API plus the SDL headers of the stand
+$(BUILD)/obj/bgi/openbgi_host.o: $(VILE)/bgi/openbgi_host.c
+>mkdir -p $(dir $@)
+>$(CC) $(OBGI_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 
 # ONScripter objects get their own flags; the shorter stems of these
 # pattern rules make GNU make prefer them over the generic one below.

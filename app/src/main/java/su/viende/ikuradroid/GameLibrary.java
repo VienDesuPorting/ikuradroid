@@ -72,6 +72,9 @@ public final class GameLibrary {
             {"nscript.___"},                        // NScripter: legacy encrypted script
             {"0.txt"},                              // ONScripter: plain-text script
             {"00.txt"},                             // ONScripter: plain-text script (split pages)
+            {"system.arc"},                         // OpenBGI (Ethornell): loose .arc volumes - the unpacked layout of localizations (Sakura no Uta RU); system.arc is the boot volume every runnable loose folder carries, the native BGIDroidProbe verifies the BGI archive headers
+            {"system/ipl._bp"},                     // OpenBGI (Ethornell): fully extracted data set - the engine resolves the boot archive name as a folder (same marker the native probe checks)
+            {"data.xp"},                            // OpenBGI (Ethornell): packed retail container; the native BGIDroidProbe verifies the data.xp archive header (PackFile/BURIKO ARC20) before the runtime claims the folder
     };
 
     // Engine family display names, index-aligned with GAME_SIGNATURES;
@@ -95,6 +98,9 @@ public final class GameLibrary {
             "NScripter",                            // NScripter: legacy encrypted script
             "NScripter",                            // ONScripter: plain-text script
             "NScripter",                            // ONScripter: plain-text script (split pages)
+            "OpenBGI",                              // OpenBGI (Ethornell): loose .arc volumes, the unpacked localization layout
+            "OpenBGI",                              // OpenBGI (Ethornell): fully extracted data set, disk-fallback layout
+            "OpenBGI",                              // OpenBGI (Ethornell): packed data.xp container (retail), runtime embedded, dispatched per folder
     };
 
     private static final String PREFS_FILE = "library";
