@@ -50,8 +50,11 @@ OBGI_CSRC := $(foreach d,$(OBGI_DIRS),$(wildcard $(LOCAL_PATH)/$(OBGI_DIR)/src/$
 
 # FreeType 2.4.12 from the tree's own copy (see the header comment).
 # The amalgamated sources compile as C; SDL_ttf's Android.mk uses the
-# same list.
-FT_DIR := ../sdl_ttf/external/freetype-2.4.12
+# same list. The tree lives two levels above this module (bgi/ ->
+# vile/ -> jni/): jni/sdl_ttf/external/freetype-2.4.12, hence the
+# double hop - vile/Android.mk reaches the same tree with a single ../
+# only because it sits one level higher.
+FT_DIR := ../../sdl_ttf/external/freetype-2.4.12
 FT_SRC := \
         $(FT_DIR)/src/autofit/autofit.c \
         $(FT_DIR)/src/base/ftbase.c \
