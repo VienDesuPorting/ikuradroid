@@ -14,8 +14,10 @@ Interpreter (BGI):
 What went in
 ------------
 
-- `src/` - the engine core, byte-identical to the upstream tree:
-  everything the upstream Makefile compiles into `libopenbgi`
+- `src/` - the engine core, byte-identical to the upstream tree
+  (351 of 352 files; the one delta is a compatibility block in
+  `src/core/ftfont.c`, below): everything the upstream Makefile
+  compiles into `libopenbgi`
   (base fs core asm scn bpc vm wait sys sysobj gfx snd dbg ui, with
   their subdirectories), **minus** `src/host/`, `src/movie/` and
   `src/tools/`. Per `docs/dev/embedding.md` of the upstream: "The core
@@ -56,7 +58,11 @@ Build configuration (mirrors the upstream `make lib` recipe)
   (`src/core/ftfont.c`). FreeType itself is compiled into the module
   from the tree's own copy (`sdl_ttf/external/freetype-2.4.12`, the same
   recipe the SDL2_ttf module uses) so the core needs no NDK-absent
-  library.
+  library. FreeType 2.4.12 predates two calls the rasteriser makes -
+  `FT_Done_MM_Var` (2.9) and the `FT_SFNT_OS2` spelling (2.8.1) - which
+  `src/core/ftfont.c` bridges version-gated; the module stays
+  syntax-clean under a full `-fsyntax-only` sweep against the 2.4.12
+  headers.
 - `-Iinclude -Isrc/include` and nothing else of this tree.
 
 Updating this tree
@@ -64,4 +70,7 @@ Updating this tree
 
 Re-vendor from a fresh upstream checkout, `diff -r` against the old
 copy, and update the commit hash in this file. The tree is kept
-pristine - never patch it in place; fixes go upstream or into the host.
+pristine - never patch it in place; fixes go upstream or into the host. The one standing exception is the compatibility block in
+`src/core/ftfont.c`: re-apply it after a re-vendor, and let the audit
+script say whether it is still needed against the FreeType the tree
+carries.

@@ -42,6 +42,35 @@
 #include FT_SYNTHESIS_H
 #include FT_TRUETYPE_TABLES_H
 
+/* IkuraDroid compatibility: the build compiles this file against the
+ * tree's FreeType 2.4.12 (the copy the SDL2_ttf module builds against),
+ * which predates the two newer calls below. Both bridges are
+ * version-gated, so a newer FreeType compiles this block away.
+ *
+ * FT_Done_MM_Var (FreeType 2.9) frees what FT_Get_MM_Var returned. In
+ * 2.4.12 that descriptor is one contiguous allocation (t1load.c,
+ * ttgxvar.c: mmvar, then mmvar->axis, then mmvar->namedstyle at interior
+ * offsets), so the 2.4.12 header frees it outright: "a single call to
+ * FT_FREE will do it"; plain free() is that call. 2.9 split the
+ * allocations and added FT_Done_MM_Var to free them all.
+ *
+ * The uppercase sfnt table tags are the spelling since FreeType 2.8.1;
+ * 2.4.12 carries the lowercase ft_sfnt_os2 only. Where both spellings
+ * exist they are aliases of one value, so the gate's exact boundary is
+ * safe on either side of it (the NDK build rides 2.4.12, the pc stand
+ * links the system FreeType).
+ *
+ * Neither bridge runs for the BGI corpus anyway: SetRegularWeight asks
+ * FT_Get_MM_Var first and returns when it fails, which it does for every
+ * 2005-2015 non-variable face these games ship.
+ */
+#if FREETYPE_MAJOR == 2 && FREETYPE_MINOR < 9
+#define FT_Done_MM_Var(library, amaster) free(amaster)
+#endif
+#if FREETYPE_MAJOR == 2 && (FREETYPE_MINOR < 8 || (FREETYPE_MINOR == 8 && FREETYPE_PATCH < 1))
+#define FT_SFNT_OS2 ft_sfnt_os2
+#endif
+
 // ---- the library ----------------------------------------------------------------
 
 // one FT_Face, shared by every font of the library opened on the same file or data and face index
