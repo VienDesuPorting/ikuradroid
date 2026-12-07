@@ -37,14 +37,17 @@ void DetectSet_Free(DetectSet_t* s)
 	memset(s, 0, sizeof *s);
 }
 
-// a compiled program: the header size 0x10, the size of what follows, eight zero bytes
+/* A compiled program: the header size 0x10, the size of what follows,
+ * eight zero bytes.  The declared size may overshoot what the file holds
+ * - a translation patch's rebuilt ipl._bp carries a stale one - and the
+ * original's loader trusts the header and reads its own buffer past the
+ * file's end, so a program the original runs is one here too; the
+ * detection reads the bytes that are there. */
 static int IsProgram(const uint8_t* d, uint32_t n)
 {
-	uint32_t size;
 	if(n < 16 || d[0] != 0x10 || d[1] || d[2] || d[3] || memcmp(d + 8, "\0\0\0\0\0\0\0\0", 8) != 0)
 		return 0;
-	size = d[4] | (d[5] << 8) | (d[6] << 16) | ((uint32_t)d[7] << 24);
-	return size <= n - 16;
+	return 1;
 }
 
 int DetectSet_Add(OpenBGI_t* o, DetectSet_t* s, const char* name, const uint8_t* data, uint32_t size, int isIpl)

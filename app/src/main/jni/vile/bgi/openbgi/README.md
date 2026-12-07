@@ -15,8 +15,9 @@ What went in
 ------------
 
 - `src/` - the engine core, byte-identical to the upstream tree
-  (351 of 352 files; the one delta is a compatibility block in
-  `src/core/ftfont.c`, below): everything the upstream Makefile
+  (350 of 352 files; the two deltas are the compatibility block in
+  `src/core/ftfont.c` and the program-header check of
+  `src/core/detect.c`, both below): everything the upstream Makefile
   compiles into `libopenbgi`
   (base fs core asm scn bpc vm wait sys sysobj gfx snd dbg ui, with
   their subdirectories), **minus** `src/host/`, `src/movie/` and
@@ -70,7 +71,15 @@ Updating this tree
 
 Re-vendor from a fresh upstream checkout, `diff -r` against the old
 copy, and update the commit hash in this file. The tree is kept
-pristine - never patch it in place; fixes go upstream or into the host. The one standing exception is the compatibility block in
-`src/core/ftfont.c`: re-apply it after a re-vendor, and let the audit
-script say whether it is still needed against the FreeType the tree
-carries.
+pristine - never patch it in place; fixes go upstream or into the host. Two standing exceptions, to re-apply after a re-vendor:
+
+- the compatibility block in `src/core/ftfont.c` (FreeType 2.4.12 vs
+  the two newer calls); re-check whether it is still needed against
+  the FreeType the tree carries.
+- the program-header check of `src/core/detect.c` (`IsProgram`): a
+  translation patch's rebuilt ipl._bp may declare a code size past its
+  file's end, which the original's loader reads anyway (its own buffer,
+  past the file); the detection rejected such a program, and the engine
+  fell back to the default profile, whose opcode tables then fail the
+  script's syscalls (Sakura no Uta RU: "80 52" undefined at IP $58,
+  "91 9A" 0x80000000 rejected at IP $200).
