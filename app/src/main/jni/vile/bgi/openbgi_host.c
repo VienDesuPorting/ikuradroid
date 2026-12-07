@@ -515,7 +515,13 @@ static int SetCurrentDir(void* user, const char* dir)
 static void ExeDir(void* user, char* buf, size_t n)
 {
         (void)user;
-        snprintf(buf, n, "%s", gGameDir);
+        /* A game path, as openbgi.h asks of a host without drives ("the
+         * POSIX hosts: C:\"), not the native game directory: the engine's
+         * base directory must carry a drive letter (DriveReady refuses
+         * the rest), or no loose file is ever read and the boot dies on
+         * "[ system.arc : ipl._bp ] does not exist" with the file sitting
+         * in the game folder - the fix. */
+        snprintf(buf, n, "C:\\");
 }
 
 static uint32_t DriveType(void* user, const char* root)
@@ -830,7 +836,7 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
         int pictureW = 0, pictureH = 0, pictureBpp = 0;
         SDL_AudioDeviceID audio = 0;
         char oldcwd[PATH_MAX_], cmd[PATH_MAX_ * 2];
-        int rc, code = 0;
+        int rc, code = 0, savedErr = -1;
 
         if(!game_dir || !game_dir[0])
                 return -1;
@@ -854,7 +860,19 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
          * checks) it stays openbgi.log next to the game, and a read-only
          * folder only loses the file half. */
         gLog = fopen(log_path && log_path[0] ? log_path : "openbgi.log", "w");
+        if(gLog)
+                setvbuf(gLog, NULL, _IONBF, 0); // stderr shares the file from below: no interleaving
         Log("OpenBGI embedded host starting (game dir: %s)", gGameDir);
+        /* The engine says what it decided on stderr - the profile picked,
+         * the product named, a folder it cannot write to.  On the device
+         * that channel is lost, so the log takes it over for the run and
+         * the process gets its stderr back on the way out. */
+        if(gLog)
+        {
+                fflush(stderr);
+                savedErr = dup(2);
+                dup2(fileno(gLog), 2);
+        }
         if(OpenBGI_ApiVersion() >> 16 != OPENBGI_API_MAJOR)
         {
                 Log("the library speaks interface version %u, this host %u",
@@ -1113,6 +1131,12 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
                 SDL_DestroyRenderer(presenter);
         if(window)
                 SDL_DestroyWindow(window);
+        if(savedErr >= 0)
+        {
+                fflush(stderr);
+                dup2(savedErr, 2);
+                close(savedErr);
+        }
         if(gLog)
                 fclose(gLog);
         gLog = NULL;
