@@ -121,11 +121,12 @@ struct OpenBGI
 	// the text encoding of the scripts (src/core/strutil.c)
 	struct
 	{
-		int textUtf8; // the mode: 1 in UTF-8 mode
+		int textUtf8;   // the mode: 1 in UTF-8 mode
+		int textCp1251; // CP1251 mode: byte for byte the Cyrillic of the Russian translation patches
 		// kKinsoku in the current code space, rebuilt when the encoding changes
 		uint32_t kinsokuCodes[64];
 		int kinsokuCount;
-		int kinsokuMode; // the textUtf8 it was built for, -1 not yet
+		int kinsokuMode; // the mode it was built for (0 SJIS, 1 UTF-8, 2 CP1251), -1 not yet
 	} enc;
 
 	// the global memory, the system area and the dynamic blocks (src/core/dynmem.c)
@@ -239,6 +240,7 @@ struct OpenBGI
 		char optPatch[ENGINE_PATCHES][0x400]; // --patch=, in the order given
 		int optPatchCount;
 		int optStandIn;        // --stand-in-font=: 0 by the face's name, 1 gothic, 2 mincho
+		char optFontFile[0x104]; // --font-file=: the game's own font, stood in for every face (applied once the game's directory is known)
 		int optLauncherDialog; // --launcher=dialog: a start without a game asks the host for one, though there is a launcher
 		char gamesPath[0x408]; // the openbgi.json in use (Engine_LoadGames)
 	} engine;

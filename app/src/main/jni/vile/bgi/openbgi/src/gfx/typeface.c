@@ -513,6 +513,31 @@ static void EnumOne(void* ctx, const char* family)
 	e->count++;
 }
 
+/* the first family name (UTF-8) of the first face of the font file at
+ * `path`, a path of the game, without adding the file to the typefaces: 1
+ * when the file is a font with a name, 0 when it cannot be read or parsed
+ * (and `family` empty).  The caller names the file to the player's faces
+ * with it (--font-file=, the translation patches' own font). */
+int Typefaces_FileFamily(OpenBGI_t* o, const char* path, char* family, size_t n)
+{
+	char names[16][FONTFILE_NAME_MAX];
+	uint32_t size;
+	uint8_t* data;
+	int r = 0;
+	family[0] = 0;
+	data = Fs_LoadFile(o, path, &size);
+	if(data)
+	{
+		if(FontFile_Faces(data, size) > 0 && FontFile_Families(data, size, 0, names, 16) > 0)
+		{
+			snprintf(family, n, "%s", names[0]);
+			r = family[0] != 0;
+		}
+		free(data);
+	}
+	return r;
+}
+
 /* The host's families of the charset's language (ja for Shift-JIS,
  * zh-cn for GB2312, zh-tw for Big5, ko for Hangul, any for the rest),
  * then the families of the game's font files whose "OS/2" table names the

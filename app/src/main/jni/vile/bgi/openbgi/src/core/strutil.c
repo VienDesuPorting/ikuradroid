@@ -16,6 +16,12 @@
 #include "bgi/sjis.h"
 #include "bgi/core.h"
 
+// the encoding as the kinsoku table knows it (0 SJIS, 1 UTF-8, 2 CP1251)
+static int EncMode(const OpenBGI_t* o)
+{
+	return o->enc.textUtf8 ? 1 : o->enc.textCp1251 ? 2 : 0;
+}
+
 // 1 for the first byte of a double-byte Shift-JIS character (0x80 .. 0x9F, 0xE0 .. 0xFF)
 int SjisIsLead(uint8_t c)
 {
@@ -50,13 +56,13 @@ static const char kKinsoku[] =
 int IsKinsokuChar(OpenBGI_t* o, uint32_t ch)
 {
 	int i;
-	if(o->enc.kinsokuMode != o->enc.textUtf8)
+	if(o->enc.kinsokuMode != EncMode(o))
 	{
 		const char* p = kKinsoku;
 		o->enc.kinsokuCount = 0;
 		while(*p && o->enc.kinsokuCount < (int)BGI_COUNTOF(o->enc.kinsokuCodes))
 			o->enc.kinsokuCodes[o->enc.kinsokuCount++] = TextTableChar(o, &p);
-		o->enc.kinsokuMode = o->enc.textUtf8;
+		o->enc.kinsokuMode = EncMode(o);
 	}
 	for(i = 0; i < o->enc.kinsokuCount; i++)
 		if(o->enc.kinsokuCodes[i] == ch)
@@ -217,9 +223,25 @@ void SplitPath(const char* path, char* drive, char* dir, char* fname, char* ext)
 
 // ---- the text encoding -------------------------------------------------------------
 
-// "81 00": select TEXT_SJIS or TEXT_UTF8 for the script text; the host follows (the texts and the paths it is handed)
+/* CP1251's bytes 0x80 .. 0xFF as Unicode code points (0x98 is undefined in
+ * the code page and keeps its number).  The Russian translation patches
+ * write their scripts in these bytes and hand them to GDI with a charset
+ * 204 font, which is this very table. */
+static const uint16_t kCp1251[128] = {
+	0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+	0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+	0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+	0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+	0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+	0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+	0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+	0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
+};
+
+// "81 00": select the script text's encoding (the host follows: the texts and the paths it is handed)
 void Text_SetEncoding(OpenBGI_t* o, int mode)
 {
+	o->enc.textCp1251 = mode == TEXT_CP1251;
 	o->enc.textUtf8 = mode == TEXT_UTF8;
 	Host_TextEncoding(o, o->enc.textUtf8);
 }
@@ -248,7 +270,8 @@ static int Utf8Decode(uint32_t* out, const char* s)
 
 /* The character at s decoded as `mode` says: TEXT_RAW takes one byte as
  * it is, TEXT_UTF8 one sequence (a surrogate pair written as two
- * sequences is joined), TEXT_SJIS one or two bytes.  *out receives the
+ * sequences is joined), TEXT_CP1251 one byte above ASCII as its Unicode
+ * name, TEXT_SJIS one or two bytes.  *out receives the
  * code, *wide (when given) whether it occupies a full-width cell (as
  * TextIsWide); the byte length is returned. */
 int TextGetCharMode(uint32_t* out, int* wide, const char* s, uint32_t mode)
@@ -260,6 +283,14 @@ int TextGetCharMode(uint32_t* out, int* wide, const char* s, uint32_t mode)
 		*out = (uint8_t)s[0];
 		if(wide)
 			*wide = 0;
+		return 1;
+	}
+	if(mode == TEXT_CP1251)
+	{
+		uint8_t b = (uint8_t)s[0];
+		*out = b < 0x80 ? b : kCp1251[b - 0x80];
+		if(wide)
+			*wide = b >= 0x80;
 		return 1;
 	}
 	if(mode == TEXT_UTF8)
@@ -292,7 +323,8 @@ int TextGetCharMode(uint32_t* out, int* wide, const char* s, uint32_t mode)
 // the character at s in the current encoding: its code and byte length
 int TextGetChar(OpenBGI_t* o, uint32_t* out, const char* s)
 {
-	return TextGetCharMode(out, NULL, s, o->enc.textUtf8 ? TEXT_UTF8 : TEXT_SJIS);
+	return TextGetCharMode(out, NULL, s,
+		o->enc.textUtf8 ? TEXT_UTF8 : o->enc.textCp1251 ? TEXT_CP1251 : TEXT_SJIS);
 }
 
 // the byte length of the character at s in the current encoding
@@ -307,13 +339,33 @@ int TextIsWide(OpenBGI_t* o, uint32_t code, int len)
 {
 	if(o->enc.textUtf8)
 		return code >= 0x80 && !(code >= 0xff61 && code < 0xffa0);
+	if(o->enc.textCp1251)
+		return code >= 0x80;
 	return len == 2;
 }
 
 /* the bytes of `code` in the current encoding, without a terminator: one
- * byte or lead + trail in Shift-JIS, 1 .. 4 bytes of UTF-8; the count */
+ * byte or lead + trail in Shift-JIS, one byte of CP1251 ('?' when the code
+ * page has no name for the code), 1 .. 4 bytes of UTF-8; the count */
 int TextPutChar(OpenBGI_t* o, char* dst, uint32_t code)
 {
+	if(o->enc.textCp1251)
+	{
+		int i;
+		if(code < 0x80)
+		{
+			dst[0] = (char)code;
+			return 1;
+		}
+		for(i = 0; i < 128; i++)
+			if(kCp1251[i] == code)
+			{
+				dst[0] = (char)(0x80 + i);
+				return 1;
+			}
+		dst[0] = '?';
+		return 1;
+	}
 	if(!o->enc.textUtf8)
 	{
 		if(code > 0xff)
@@ -351,15 +403,15 @@ int TextPutChar(OpenBGI_t* o, char* dst, uint32_t code)
 }
 
 /* the next character of a Shift-JIS literal (the punctuation tables of
- * the text code) as a code of the current code space: in UTF-8 mode a
- * double-byte character is converted to its code point and a half-width
- * katakana byte to U+FF61 ..; *p advances past the character */
+ * the text code) as a code of the current code space: in UTF-8 and CP1251
+ * mode a double-byte character is converted to its code point and a
+ * half-width katakana byte to U+FF61 ..; *p advances past the character */
 uint32_t TextTableChar(OpenBGI_t* o, const char** p)
 {
 	uint32_t c;
 	int dbcs = SjisGetChar(&c, *p);
 	*p += dbcs ? 2 : 1;
-	if(o->enc.textUtf8)
+	if(o->enc.textUtf8 || o->enc.textCp1251)
 	{
 		if(dbcs)
 			c = Sjis_CodePoint((uint16_t)c);

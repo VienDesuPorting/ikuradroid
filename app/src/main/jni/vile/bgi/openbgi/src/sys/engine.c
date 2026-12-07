@@ -29,6 +29,8 @@
 #include "bgi/sound.h"
 #include "bgi/gfx.h"
 #include "bgi/gfx/bmseq.h"
+#include "bgi/gfx/bmpops.h"
+#include "bgi/strutil.h"
 #include "bgi/panel.h"
 #include "bgi/install.h"
 #include "bgi/error.h"
@@ -639,7 +641,32 @@ static void Engine_ParseOptions(OpenBGI_t* o, char* cmd)
 			o->engine.optLauncherDialog = opt[11] == 'd';
 		else if(strcmp(opt, "--stand-in-font=gothic") == 0 || strcmp(opt, "--stand-in-font=mincho") == 0 || strcmp(opt, "--stand-in-font=auto") == 0)
 			o->engine.optStandIn = opt[16] == 'g' ? 1 : opt[16] == 'm' ? 2
-																	   : 0;
+																		   : 0;
+		else if(strncmp(opt, "--text=", 7) == 0)
+		{
+			/* the script text's encoding, as "81 00" selects it - a
+			 * translation patch's code page (the Russian repacks write
+			 * CP1251 bytes and GDI renders them with a charset 204 font).
+			 * Not before the boot: the option may name the game's own. */
+			const char* mode = opt + 7;
+			if(strcmp(mode, "sjis") == 0)
+				Text_SetEncoding(o, TEXT_SJIS);
+			else if(strcmp(mode, "utf8") == 0 || strcmp(mode, "utf-8") == 0)
+				Text_SetEncoding(o, TEXT_UTF8);
+			else if(strcmp(mode, "cp1251") == 0 || strcmp(mode, "cp-1251") == 0 || strcmp(mode, "windows-1251") == 0)
+				Text_SetEncoding(o, TEXT_CP1251);
+			else
+				fprintf(stderr, "openbgi: unknown text encoding in %s (sjis, utf8 or cp1251)\n", opt);
+		}
+		else if(strncmp(opt, "--font-file=", 12) == 0)
+		{
+			/* the game's own font, stood in for every face once the game's
+			 * directory is known (Engine_DetectAndStart applies it) */
+			if(!opt[12])
+				fprintf(stderr, "openbgi: %s: a font file of the game directory is needed\n", opt);
+			else
+				snprintf(o->engine.optFontFile, sizeof o->engine.optFontFile, "%s", opt + 12);
+		}
 		else if(strncmp(opt, "--list=", 7) == 0)
 			snprintf(o->engine.optListArc, sizeof o->engine.optListArc, "%s", opt + 7);
 		else if(strncmp(opt, "--extract=", 10) == 0)
@@ -848,6 +875,29 @@ static void Engine_DetectVersion(OpenBGI_t* o)
 	{ // --productname= replaces the product name found
 		Engine_SetProductName(o, o->engine.optProduct);
 		fprintf(stderr, "openbgi: product name \"%s\"\n", o->engine.optProduct);
+	}
+	/* the options of the openbgi.json entry that identified this game, as
+	 * the launcher would pass them when it starts it (PreviewCmd): here
+	 * they carry what a translation patch needs - --text= its code page,
+	 * --font-file= its own font.  The game's directory is known by now;
+	 * the boot threads have not run yet. */
+	if(r.entry >= 0)
+	{
+		EngineGame_t g;
+		if(Engine_GameAt(o, r.entry, &g) && g.options && g.options[0])
+		{
+			char opts[0x400];
+			snprintf(opts, sizeof opts, "%s", g.options); // Engine_ParseOptions blanks its copy
+			fprintf(stderr, "openbgi: %s: the game's options \"%s\" applied\n", o->engine.gamesPath, opts);
+			Engine_ParseOptions(o, opts);
+		}
+	}
+	if(o->engine.optFontFile[0])
+	{
+		if(!FontNames_UseGameFont(o, o->engine.optFontFile))
+			fprintf(stderr, "openbgi: --font-file=%s: not a font the typefaces would take\n", o->engine.optFontFile);
+		else
+			fprintf(stderr, "openbgi: --font-file=%s: the game's font stands in for every face\n", o->engine.optFontFile);
 	}
 }
 

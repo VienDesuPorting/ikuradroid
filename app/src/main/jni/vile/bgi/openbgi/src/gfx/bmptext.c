@@ -132,6 +132,26 @@ int FontNames_AddSubstitute(OpenBGI_t* o, const uint8_t* data, uint32_t size, in
 	return 1;
 }
 
+/* --font-file=: the game's own font, stood in for every face - what the
+ * Russian translation patches' engines do to the font selector (both of
+ * its branches answer their one font, loaded from the game's folder).
+ * `file` is of the game directory.  1 when the typefaces took it. */
+int FontNames_UseGameFont(OpenBGI_t* o, const char* file)
+{
+	char path[0x208];
+	uint32_t size;
+	uint8_t* data;
+	int r;
+	snprintf(path, sizeof path, "%s%s", o->files.baseDir, file);
+	data = Fs_LoadFile(o, path, &size);
+	if(!data)
+		return 0;
+	r = FontNames_AddSubstitute(o, data, size, EMBFONT_GOTHIC) &&
+	    FontNames_AddSubstitute(o, data, size, EMBFONT_MINCHO);
+	free(data);
+	return r;
+}
+
 // ASCII letters to lower case, in place
 static void LowerAscii(char* s)
 {

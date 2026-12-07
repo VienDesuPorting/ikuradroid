@@ -387,15 +387,18 @@ static void Settle(OpenBGI_t* o)
 
 int Inframe_Takes(OpenBGI_t* o, int kind)
 {
+	int r;
 	if(kind < OPENBGI_ASK_MESSAGE || kind > OPENBGI_ASK_PROFILE || o->inframe.stopped || !o->screen.pic.pixels)
-		return 0;
-	if(o->engine.optPreview)
-		return 0; // (a run nobody sees: its boxes are for the host to answer)
-	if(o->engine.optDialogs)
-		return o->engine.optDialogs == 1;
-	if(!(o->host.caps & OPENBGI_CAP_DIALOGS) && !(kind == OPENBGI_ASK_MESSAGE && (o->host.caps & OPENBGI_CAP_MESSAGES)))
-		return 1;          // (a host with boxes alone, OPENBGI_CAP_MESSAGES, takes the messages)
-	return Pad_HasTurn(o); // the host's windows are out of a pad's reach
+		r = 0;
+	else if(o->engine.optPreview)
+		r = 0; // (a run nobody sees: its boxes are for the host to answer)
+	else if(o->engine.optDialogs)
+		r = o->engine.optDialogs == 1;
+	else if(!(o->host.caps & OPENBGI_CAP_DIALOGS) && !(kind == OPENBGI_ASK_MESSAGE && (o->host.caps & OPENBGI_CAP_MESSAGES)))
+		r = 1;          // (a host with boxes alone, OPENBGI_CAP_MESSAGES, takes the messages)
+	else
+		r = Pad_HasTurn(o); // the host's windows are out of a pad's reach
+	return r;
 }
 
 int Inframe_Up(OpenBGI_t* o)

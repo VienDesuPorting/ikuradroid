@@ -35,7 +35,14 @@ void SplitPath(const char* path, char* drive, char* dir, char* fname, char* ext)
 #define TEXT_SJIS 0 // code page 932
 #define TEXT_UTF8 1 // code page 65001
 
-void Text_SetEncoding(OpenBGI_t* o, int mode); // TEXT_SJIS / TEXT_UTF8 (also told to the host)
+/* code page 1251, the Cyrillic of the Windows the translation patches of
+ * the Russian repacks run on: one byte each, their fonts spell the bytes'
+ * Unicode names (the standard places U+0400 .. U+04FF, as a GDI charset
+ * 204 font does).  Not an "81 00" mode - the scripts of those builds never
+ * switch encodings - but the engine's own per-game setting (--text=). */
+#define TEXT_CP1251 0x40000000u
+
+void Text_SetEncoding(OpenBGI_t* o, int mode); // TEXT_SJIS / TEXT_UTF8 / TEXT_CP1251 (also told to the host)
 
 /* the character at `s`: its byte length (1 or 2 in Shift-JIS, 1 .. 4 in
  * UTF-8; a surrogate pair written as two 3-byte sequences counts as one
@@ -46,7 +53,9 @@ int TextCharLen(OpenBGI_t* o, const char* s);
 
 /* does the character occupy a full-width cell: a double-byte character in
  * Shift-JIS; anything but ASCII and the half-width katakana U+FF61 ..
- * U+FF9F in UTF-8 */
+ * U+FF9F in UTF-8; in CP1251 every byte above ASCII, as the patches' own
+ * engines lay the Cyrillic out in the full-width cells their scripts were
+ * written for */
 int TextIsWide(OpenBGI_t* o, uint32_t code, int len);
 
 // the bytes of a code in the current encoding (no terminator); the count, 1 .. 4

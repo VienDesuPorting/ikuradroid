@@ -87,10 +87,10 @@ static int IsEastAsianWide(uint32_t cp)
 		(cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x20000 && cp <= 0x3fffd);
 }
 
-// the Unicode code point of a code of the text encoding (the same number in UTF-8 mode)
+// the Unicode code point of a code of the text encoding (the same number in UTF-8 and CP1251 mode)
 static uint32_t CodePointOf(OpenBGI_t* o, uint32_t code)
 {
-	if(o->enc.textUtf8 || code < 0x80)
+	if(o->enc.textUtf8 || o->enc.textCp1251 || code < 0x80)
 		return code;
 	if(code < 0x100)
 		return 0xff61 + (code - 0xa1); // the half-width katakana

@@ -148,6 +148,11 @@ const char* FontNames_Resolve(OpenBGI_t* o, const char* face);                  
  * the ones built into the binary are; it replaces an earlier one of the
  * class.  1 when it names a family and the typefaces took it. */
 int FontNames_AddSubstitute(OpenBGI_t* o, const uint8_t* data, uint32_t size, int cls);
+/* --font-file=: the game's own font file, stood in for every face (the
+ * Russian translation patches' own engines remap their font selectors onto
+ * their one font); `file` is of the game directory.  1 when the typefaces
+ * took it. */
+int FontNames_UseGameFont(OpenBGI_t* o, const char* file);
 /* open font number `fontNo` in the manager's cache; 0 ok, 0x80000001 bad
  * size, 0x80000002 bad width, 0x80000003 unknown font number (the
  * original returns `bold` on any other cache result) */

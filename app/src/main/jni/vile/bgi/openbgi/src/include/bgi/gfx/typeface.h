@@ -55,6 +55,12 @@ int Typeface_SmoothWidth(Typeface_t* t, const char* text, int bytes);
 
 // "B0 C2": a font file (a path of the game) for the faces opened from then on, listed by Typefaces_Enum; 1 ok
 int Typefaces_AddFile(OpenBGI_t* o, const char* path);
+/* the first family name (UTF-8) of the first face of the font file at
+ * `path`, a path of the game, the file NOT added to the typefaces: 1 when
+ * it is a font with a name, 0 when it cannot be read or parsed (and
+ * `family` empty).  The caller names the file to the player's faces with
+ * it (--font-file=, the translation patches' own font). */
+int Typefaces_FileFamily(OpenBGI_t* o, const char* path, char* family, size_t n);
 /* "B0 C3" and the fonts built into the binary: a font's data, opened by
  * its families from then on and not listed; `keep` 1 when the data stays
  * as it is for the engine's life (it is then not copied).  1 ok. */

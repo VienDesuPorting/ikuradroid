@@ -117,6 +117,78 @@ static char gUserData[PATH_MAX_]; // native, a trailing '/'; "" for none
 static char gCwd[PATH_MAX_];      // the engine's current directory, a key ("" the game directory)
 static char gFontPath[PATH_MAX_]; // the game folder's default.ttf, "" for none
 
+/* Frame dumps for visual verification of a headless run: with
+ * IKURADROID_BGI_SHOT=<dir> set, every frame the engine presented is
+ * saved as a 24-bit BMP into the folder (at most once per
+ * IKURADROID_BGI_SHOT_MS milliseconds, 1000 by default - a dump per
+ * frame would flood the disk (an early round saw exactly that). */
+static char gShotDir[PATH_MAX_]; // "" for off
+static Uint32 gShotEveryMs = 1000;
+static Uint32 gShotLast = 0xFFFFFFFFu;
+static int gShotNo = 0;
+static int gShotPending = 0; // a changed frame the interval was too tight for: the next one dumps it
+
+static void ShotFrame(const OpenBGI_Frame_t* f)
+{
+        char path[PATH_MAX_];
+        FILE* fp;
+        unsigned char hdr[54];
+        long dataBytes;
+        int x, y;
+        unsigned char* row;
+        unsigned char* px;
+
+        if(!gShotDir[0] || !f->pixels || f->width <= 0 || f->height <= 0)
+                return;
+        dataBytes = (long)f->width * 3 * f->height;
+        snprintf(path, sizeof path, "%s/frame%04d.bmp", gShotDir, gShotNo++);
+        fp = fopen(path, "wb");
+        if(!fp)
+                return;
+        memset(hdr, 0, sizeof hdr);
+        hdr[0] = 'B'; hdr[1] = 'M';
+        hdr[2] = (unsigned char)(54 + dataBytes);
+        hdr[3] = (unsigned char)((54 + dataBytes) >> 8);
+        hdr[4] = (unsigned char)((54 + dataBytes) >> 16);
+        hdr[5] = (unsigned char)((54 + dataBytes) >> 24);
+        hdr[10] = 54;                    // the pixel array's offset
+        hdr[14] = 40;                    // the BITMAPINFOHEADER's size
+        hdr[18] = (unsigned char)f->width; hdr[19] = (unsigned char)(f->width >> 8);
+        hdr[22] = (unsigned char)f->height; hdr[23] = (unsigned char)(f->height >> 8);
+        hdr[26] = 1;                     // the planes
+        hdr[28] = 24;                    // the bits per pixel
+        fwrite(hdr, 1, sizeof hdr, fp);
+        row = (unsigned char*)malloc((size_t)f->width * 3);
+        if(!row)
+        {
+                fclose(fp);
+                return;
+        }
+        for(y = f->height - 1; y >= 0; y--)
+        {
+                px = (unsigned char*)f->pixels + (size_t)y * f->pitch;
+                for(x = 0; x < f->width; x++)
+                {
+                        if(f->bpp == 16)
+                        { // PM_RGB16 is 5:5:5 the host maps as RGB555
+                                unsigned v = px[2 * x] | (px[2 * x + 1] << 8);
+                                row[3 * x + 2] = (unsigned char)(((v >> 10) & 31) * 255 / 31);
+                                row[3 * x + 1] = (unsigned char)(((v >> 5) & 31) * 255 / 31);
+                                row[3 * x + 0] = (unsigned char)((v & 31) * 255 / 31);
+                        }
+                        else
+                        { // PM_RGB32's memory is B,G,R,X
+                                row[3 * x + 2] = px[4 * x + 2];
+                                row[3 * x + 1] = px[4 * x + 1];
+                                row[3 * x + 0] = px[4 * x + 0];
+                        }
+                }
+                fwrite(row, 1, (size_t)f->width * 3, fp);
+        }
+        free(row);
+        fclose(fp);
+}
+
 /* The key of a game's path: 1 and `key` for one in the game directory
  * (absolute on "C:\", or relative to the current directory), 0 for
  * another drive's.  (The upstream minihost's Key, verbatim in shape.) */
@@ -557,6 +629,23 @@ static int MediaPresent(void* user, char drive)
 
 // ---- native paths -------------------------------------------------------------------------------
 
+/* A failed open is the engine asking for something the folder does not
+ * have - a missing data volume of a partial install, a loose file.  Each
+ * distinct path is named once: the scripts' retry loops would flood the
+ * log otherwise (a partial install asks ~500 times a second). */
+static void LogMissing(const char* path)
+{
+        static char seen[16][PATH_MAX_];
+        static int seenCount = 0;
+        int i;
+        for(i = 0; i < seenCount; i++)
+                if(!strcmp(seen[i], path))
+                        return;
+        if(seenCount < 16)
+                snprintf(seen[seenCount++], PATH_MAX_, "%s", path);
+        Log("file missing: %s", path);
+}
+
 static void* NativeOpen(void* user, const char* path, int mode)
 {
         Stream_t* s;
@@ -568,6 +657,7 @@ static void* NativeOpen(void* user, const char* path, int mode)
         if(!s->fp)
         {
                 free(s);
+                LogMissing(path);
                 return NULL;
         }
         return s;
@@ -909,6 +999,25 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
                         Log("no default.ttf in the game folder - the engine's fonts have nothing to draw with");
         }
 
+        /* The frame dumps of a visual-verification run (the headless pc
+         * stand; on the device the env stays unset - off). */
+        {
+                const char* s = getenv("IKURADROID_BGI_SHOT");
+                if(s && s[0])
+                {
+                        snprintf(gShotDir, sizeof gShotDir, "%s", s);
+                        mkdir(gShotDir, 0770); // made when missing
+                        s = getenv("IKURADROID_BGI_SHOT_MS");
+                        if(s && s[0])
+                        {
+                                long ms = strtol(s, NULL, 10);
+                                if(ms > 0)
+                                        gShotEveryMs = (Uint32)ms;
+                        }
+                        Log("frame dumps: %s (every %u ms)", gShotDir, gShotEveryMs);
+                }
+        }
+
         /* The host table: the clocks, the files, the font; everything else
          * NULL - the engine draws its dialogs, its pointer and its text
          * entry into the picture, plays through the audio ring and skips
@@ -1028,6 +1137,25 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
                 {
                         SDL_RenderClear(presenter);
                         SDL_RenderPresent(presenter);
+                }
+
+                /* A dump of a presented frame (throttled to the interval; a
+                 * changed frame the interval was too tight for is dumped at
+                 * the first eligible moment - a box that opens and then sits
+                 * still would otherwise never be captured). */
+                if(gShotDir[0] && f.pixels && (f.presented || f.changes != 0))
+                        gShotPending = 1;
+                if(gShotDir[0] && gShotPending)
+                {
+                        Uint32 now = SDL_GetTicks();
+                        if((Uint32)(now - gShotLast) >= gShotEveryMs)
+                        {
+                                gShotLast = now;
+                                gShotPending = 0;
+                                Log("frame dump #%d (presented=%d changes=%u)",
+                                    gShotNo, f.presented, (unsigned)f.changes);
+                                ShotFrame(&f);
+                        }
                 }
 
                 /* The input: keys, the mouse stream, the touch stream mapped
