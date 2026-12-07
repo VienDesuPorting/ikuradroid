@@ -998,9 +998,14 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
                  * rectangles are a later refinement). */
                 if(f.pixels && presenter && f.width > 0 && f.height > 0)
                 {
-                        if(!picture || f.width != pictureW || f.height != pictureH || f.bpp != pictureBpp)
-                        {
-                                Uint32 format = f.bpp == 16 ? SDL_PIXELFORMAT_RGB555 : SDL_PIXELFORMAT_BGRX8888;
+				if(!picture || f.width != pictureW || f.height != pictureH || f.bpp != pictureBpp)
+				{
+					/* PM_RGB32's memory is B,G,R,X - the format whose
+					 * memory is that is XRGB8888 (SDL's "8888" names
+					 * spell the pixel's VALUE, not its bytes: BGRX8888
+					 * would read the frame's B as the ignored X and the
+					 * X as blue - a yellow-green cast on everything). */
+					Uint32 format = f.bpp == 16 ? SDL_PIXELFORMAT_RGB555 : SDL_PIXELFORMAT_XRGB8888;
                                 if(picture)
                                         SDL_DestroyTexture(picture);
                                 picture = SDL_CreateTexture(presenter, format, SDL_TEXTUREACCESS_STREAMING,
