@@ -21,6 +21,7 @@
 #include "bgi/fs.h"
 #include "bgi/host.h"
 #include "bgi/sjis.h"
+#include "bgi/strutil.h"
 #include "bgi/core.h"
 
 struct Typeface
@@ -86,6 +87,16 @@ static uint32_t Utf8Decode(const uint8_t* u, int* outLen)
 static uint32_t CodePoint(OpenBGI_t* o, const char* s, int len)
 {
 	const uint8_t* u = (const uint8_t*)s;
+	if(o->enc.textCp1251)
+	{
+		/* the RU repack's one-byte CP1251: the byte the scripts
+		 * write, as its code point the rasteriser's face is asked for -
+		 * without this the raw byte reached FreeType's Unicode map and
+		 * every Cyrillic letter rendered to the face's "no glyph" */
+		uint32_t cp;
+		TextGetCharMode(&cp, NULL, s, TEXT_CP1251);
+		return cp;
+	}
 	if(o->enc.textUtf8)
 	{
 		int n;

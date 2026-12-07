@@ -146,9 +146,12 @@ int FontNames_UseGameFont(OpenBGI_t* o, const char* file)
 	data = Fs_LoadFile(o, path, &size);
 	if(!data)
 		return 0;
+	/* the substitutes borrow the data - AddData keeps it as it is, the
+	 * way the binary's own static fonts are handed over - so it stays
+	 * for the engine's run: freed here, every face opened to garbage
+	 * through the typefaces' dead pointer ("font number 0 is invalid") */
 	r = FontNames_AddSubstitute(o, data, size, EMBFONT_GOTHIC) &&
 	    FontNames_AddSubstitute(o, data, size, EMBFONT_MINCHO);
-	free(data);
 	return r;
 }
 
