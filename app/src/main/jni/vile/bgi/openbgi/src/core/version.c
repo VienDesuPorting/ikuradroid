@@ -185,39 +185,46 @@ static const struct
 	const char* profile;
 	const char* hash; // NULL when no copy of the game was at hand
 	const char* name; // NULL: the product name
+	const char* options; // the launcher's extra options, NULL for none (translation patches)
 } kDefaultGames[] = {
-	{"NurseryRhyme", "1.58", NULL, "NurseryRhyme (trial)"},
-	{"NurseryRhyme", "1.64", "6d587fe9b20500c0", NULL},
-	{"ItsukaTodokuAnoSorani", "1.66", "cd500a4b0b66f402", NULL},
+	{"NurseryRhyme", "1.58", NULL, "NurseryRhyme (trial)", NULL},
+	{"NurseryRhyme", "1.64", "6d587fe9b20500c0", NULL, NULL},
+	{"ItsukaTodokuAnoSorani", "1.66", "cd500a4b0b66f402", NULL, NULL},
 	// Fortune Arterial (August), build 438: a subset of build 444's opcodes, on its pointer layout
-	{"FortuneArterial", "1.69/444", "df6f236a194f009f", NULL},
-	{"Tayutama", "1.69/444", "f9ef0e96e6048b82", "Tayutama (trial)"},
-	{"Tayutama", "1.69/451", "6f4bf879ae5c1b53", NULL}, // the retail disc
-	{"TayutamaHD", "1.69/472", "737b40584e06a11d", NULL},
+	{"FortuneArterial", "1.69/444", "df6f236a194f009f", NULL, NULL},
+	{"Tayutama", "1.69/444", "f9ef0e96e6048b82", "Tayutama (trial)", NULL},
+	{"Tayutama", "1.69/451", "6f4bf879ae5c1b53", NULL, NULL}, // the retail disc
+	{"TayutamaHD", "1.69/472", "737b40584e06a11d", NULL, NULL},
 	// Kira Kira Curtain Call (OVERDRIVE), the English edition
-	{"KiraKiraCurtainCallENG", "1.492", "fe03c4188dabd1dc", NULL},
-	{"PrismRhythm", "1.494", "0af1bc6609c384d0", NULL},
-	{"DiamicDays", "1.529", "48659189fb5b2ee1", NULL},
-	{"Gackoh", "1.535", "85449ddcc557e0af", NULL},
-	{"Gackoh_HD", "1.547", "718ef05f358f0a6f", NULL},
-	{"HanairoHeptagram", "1.553", "ec000926aebade15", NULL},
-	{"MagicalCharming!", "1.573", "f39e60570d084c31", NULL},
-	{"SekaiToSekaiNoMannakaDe", "1.588", "ae7792666d4eacbc", NULL},
-	{"UnmeisenjouNoPhi", "1.599", "25c30f5be421f8fd", NULL},
-	{"KodomoNoAsobi", "1.616", "6139b78eeb682f01", NULL},
-	{"SenNoHatouTsukisomeNoKouki", "1.636", "65984daa7839388a", NULL},
-	{"Tayutama2AS", "1.640", "3dbb76da6baa9730", NULL},
-	{"WakabaironoQuartet", "1.653", "356c723797b811b1", NULL},
-	{"NekoTsukuSakura", "1.654", "5a7697688ca95d06", NULL},
+	{"KiraKiraCurtainCallENG", "1.492", "fe03c4188dabd1dc", NULL, NULL},
+	{"PrismRhythm", "1.494", "0af1bc6609c384d0", NULL, NULL},
+	{"DiamicDays", "1.529", "48659189fb5b2ee1", NULL, NULL},
+	{"Gackoh", "1.535", "85449ddcc557e0af", NULL, NULL},
+	{"Gackoh_HD", "1.547", "718ef05f358f0a6f", NULL, NULL},
+	{"HanairoHeptagram", "1.553", "ec000926aebade15", NULL, NULL},
+	{"MagicalCharming!", "1.573", "f39e60570d084c31", NULL, NULL},
+	{"SekaiToSekaiNoMannakaDe", "1.588", "ae7792666d4eacbc", NULL, NULL},
+	{"UnmeisenjouNoPhi", "1.599", "25c30f5be421f8fd", NULL, NULL},
+	{"KodomoNoAsobi", "1.616", "6139b78eeb682f01", NULL, NULL},
+	{"SenNoHatouTsukisomeNoKouki", "1.636", "65984daa7839388a", NULL, NULL},
+	{"Tayutama2AS", "1.640", "3dbb76da6baa9730", NULL, NULL},
+	{"WakabaironoQuartet", "1.653", "356c723797b811b1", NULL, NULL},
+	{"NekoTsukuSakura", "1.654", "5a7697688ca95d06", NULL, NULL},
+	// Sakura no Uta (Makura), the Russian fan repack (vk.com/yasuragivn): its scripts
+	// store CP1251 bytes and its own font (yasu.ttf, a shift-codec face with the
+	// Cyrillic at the ASCII positions) draws them - without these options the engine
+	// reads the bytes as Shift-JIS and every letter renders as the Latin-1 glyph of
+	// the raw byte (the storage codec - see strutil.h).  The hash is of the repack's programs.
+	{"Sakuranouta", "1.616", "28739b33e8e4d36c", "Sakura no Uta (RU repack)", "--text=cp1251 --font-file=yasu.ttf"},
 	// Yoake mae yori Ruri iro na (August), 1.658.2: the Windows 10 release, its PS2 and
 	// Moonlight Cradle versions; 1.659's opcodes less "81 01" and its behaviour, so 1.659's profile
-	{"YoakemaeyoriRuriironaWin10", "1.659", "f661e3a9fb4a4980", NULL},
-	{"YoakemaeyoriRuriironaPS2Win10", "1.659", "cbf86ae9db15c689", NULL},
-	{"YoakemaeyoriRuriironaMCWin10", "1.659", "87e9fa900898a306", NULL},
-	{"MadoiShirokinoKamikakushi", "1.659", "8feb66b5226d9484", NULL},
-	{"Yumahorome", "1.662", "d3aba0d577667236", NULL},
-	{"ArcanaAlchemia", "1.667", "8e07d42f4e3df576", NULL},
-	{"HarukaAonoHanayomeni", "1.669", "6a3fd794bb81d38f", NULL},
+	{"YoakemaeyoriRuriironaWin10", "1.659", "f661e3a9fb4a4980", NULL, NULL},
+	{"YoakemaeyoriRuriironaPS2Win10", "1.659", "cbf86ae9db15c689", NULL, NULL},
+	{"YoakemaeyoriRuriironaMCWin10", "1.659", "87e9fa900898a306", NULL, NULL},
+	{"MadoiShirokinoKamikakushi", "1.659", "8feb66b5226d9484", NULL, NULL},
+	{"Yumahorome", "1.662", "d3aba0d577667236", NULL, NULL},
+	{"ArcanaAlchemia", "1.667", "8e07d42f4e3df576", NULL, NULL},
+	{"HarukaAonoHanayomeni", "1.669", "6a3fd794bb81d38f", NULL, NULL},
 };
 
 const char* Engine_ProductName(OpenBGI_t* o)
@@ -310,6 +317,7 @@ void Engine_ResetGames(OpenBGI_t* o)
 		o->engine.games[k].profile = BGI_Strdup(kDefaultGames[i].profile);
 		o->engine.games[k].hash = Dup(kDefaultGames[i].hash);
 		o->engine.games[k].name = Dup(kDefaultGames[i].name);
+		o->engine.games[k].options = Dup(kDefaultGames[i].options); // a translation patch's --text= / --font-file=
 	}
 }
 
@@ -738,6 +746,7 @@ static void MergeDefaults(OpenBGI_t* o)
 		o->engine.games[k].profile = BGI_Strdup(kDefaultGames[i].profile);
 		o->engine.games[k].hash = Dup(hash);
 		o->engine.games[k].name = Dup(kDefaultGames[i].name);
+		o->engine.games[k].options = Dup(kDefaultGames[i].options); // a translation patch's options travel with the entry
 	}
 }
 
