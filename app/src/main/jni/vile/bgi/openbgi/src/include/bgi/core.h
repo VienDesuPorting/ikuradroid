@@ -123,6 +123,7 @@ struct OpenBGI
 	{
 		int textUtf8;   // the mode: 1 in UTF-8 mode
 		int textCp1251; // CP1251 mode: byte for byte the Cyrillic of the Russian translation patches
+		int textSakura; // the "Sakura no Uta" RU repack's storage codec: the Cyrillic at ASCII bytes (+0x7F) and the punctuation, capitals and quotes at odd CP1251 cells - decoded to Unicode here
 		// kKinsoku in the current code space, rebuilt when the encoding changes
 		uint32_t kinsokuCodes[64];
 		int kinsokuCount;

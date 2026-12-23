@@ -42,7 +42,20 @@ void SplitPath(const char* path, char* drive, char* dir, char* fname, char* ext)
  * switch encodings - but the engine's own per-game setting (--text=). */
 #define TEXT_CP1251 0x40000000u
 
-void Text_SetEncoding(OpenBGI_t* o, int mode); // TEXT_SJIS / TEXT_UTF8 / TEXT_CP1251 (also told to the host)
+/* the storage codec of the "Sakura no Uta" RU fan repack : the Cyrillic letters (both cases) sit on the ASCII bytes (their
+ * CP1251 cells minus 0x7F), the displaced letters ю ь э я ё on $ & { } ` and
+ * the punctuation, the capitals displaced off the ASCII run and the quotes
+ * on odd CP1251-area cells, as a byte -> Unicode table decoded here (the
+ * repack's own Windows build maps the same bytes to the same glyphs through
+ * its patched GDI font):
+ *   '.' 0xA5   '—' 0xA8   '»' 0xAF   'Ц' 0xB2   'ъ' 0xB9   '„' 0xC7
+ *   '-' 0xC9   ',' 0xD1   'Я' 0xD3   'Э' 0xD7   '«' 0xDE
+ * The plain ASCII punctuation that the codec leaves in place (space, ! ? :
+ * digits) is the byte's own character; every Cyrillic the table produces is
+ * a NARROW cell - the repack's own layout runs it in the half-width grid. */
+#define TEXT_SAKURA 0x20000000u
+
+void Text_SetEncoding(OpenBGI_t* o, int mode); // TEXT_SJIS / TEXT_UTF8 / TEXT_CP1251 / TEXT_SAKURA (also told to the host)
 
 /* the character at `s`: its byte length (1 or 2 in Shift-JIS, 1 .. 4 in
  * UTF-8; a surrogate pair written as two 3-byte sequences counts as one

@@ -19,7 +19,7 @@
 // the encoding as the kinsoku table knows it (0 SJIS, 1 UTF-8, 2 CP1251)
 static int EncMode(const OpenBGI_t* o)
 {
-	return o->enc.textUtf8 ? 1 : o->enc.textCp1251 ? 2 : 0;
+	return o->enc.textUtf8 ? 1 : o->enc.textCp1251 || o->enc.textSakura ? 2 : 0;
 }
 
 // 1 for the first byte of a double-byte Shift-JIS character (0x80 .. 0x9F, 0xE0 .. 0xFF)
@@ -242,8 +242,48 @@ static const uint16_t kCp1251[128] = {
 void Text_SetEncoding(OpenBGI_t* o, int mode)
 {
 	o->enc.textCp1251 = mode == TEXT_CP1251;
+	o->enc.textSakura = mode == TEXT_SAKURA;
 	o->enc.textUtf8 = mode == TEXT_UTF8;
 	Host_TextEncoding(o, o->enc.textUtf8);
+}
+
+/* The "Sakura no Uta" RU repack's storage codec: a
+ * byte-addressed shift-codec.  The storage byte is the CP1251 cell of its
+ * letter minus 0x7F, so the letters live on the ASCII run itself - а..щ on
+ * 'a'..'z', А..Я on 'A'..'Z', and the six that do not fit (ю ь э я ё ы on
+ * $ & { } ` |) on custom cells - with the sentence signs and the odd
+ * capitals on high cells ('.'=0xA5 ','=0xD1 '«'=0xDE '»'=0xA8 '“'=0xAF
+ * '„'=0xC7 '—'=0xC9 '-'=0xC9 'Я'=0xD3 'Э'=0xD7 and the like).  The repack's
+ * yasu.ttf is built to match: the glyph at each of those code points IS the
+ * letter's outline (its Cyrillic block is a one-position-shifted decoy that
+ * must not be asked - asking U+0440 drew 'п', the phone screenshots'
+ * "Я пповто втоял").  The Windows build feeds the raw byte to GDI's
+ * TextOutA and the font resolves it; here the byte's own code point does
+ * the same through FreeType, so the render path and the game's own string
+ * logic (compares, line breaks) share one space. */
+static uint32_t SakuraChar(uint8_t b)
+{
+	switch(b)
+	{
+		case 0x24: return 0x044E; // ю
+		case 0x26: return 0x044C; // ь
+		case 0x60: return 0x0451; // ё
+		case 0x7B: return 0x044D; // э
+		case 0x7C: return 0x044B; // ы
+		case 0x7D: return 0x044F; // я
+		default:
+			/* every other byte of the codec keeps its own cell: the letters
+			 * on the ASCII run ('a'..'z' holds а..щ, 'A'..'Z' А..Я), the signs
+			 * and the odd capitals on the high cells, the space and the digits
+			 * in place - the font's own glyph at that code point is the one
+			 * the Windows build drew, so the byte goes to FreeType unchanged.
+			 * The 0x80..0x9F run (a SJIS lead range the scripts use only in
+			 * asset names) goes to the Private Use Area so it can never
+			 * shadow a codec cell in the inverse mapping */
+			if(b >= 0x80 && b < 0xA0)
+				return 0xE000u + b;
+			return b; // the byte's own code point: the font carries its glyph
+	}
 }
 
 // one UTF-8 sequence, trusting its continuation bytes; the byte count
@@ -293,6 +333,17 @@ int TextGetCharMode(uint32_t* out, int* wide, const char* s, uint32_t mode)
 			*wide = b >= 0x80;
 		return 1;
 	}
+	if(mode == TEXT_SAKURA)
+	{
+		/* the repack's storage byte as its Unicode character, always a NARROW
+		 * cell: the codec's own layout runs the text in the half-width
+		 * grid, whatever the byte - the CP1251 mode's wide flag was the wide
+		 * gaps after the commas and full stops on the device */
+		*out = SakuraChar((uint8_t)s[0]);
+		if(wide)
+			*wide = 0;
+		return 1;
+	}
 	if(mode == TEXT_UTF8)
 	{
 		len = Utf8Decode(&c, s);
@@ -324,7 +375,8 @@ int TextGetCharMode(uint32_t* out, int* wide, const char* s, uint32_t mode)
 int TextGetChar(OpenBGI_t* o, uint32_t* out, const char* s)
 {
 	return TextGetCharMode(out, NULL, s,
-		o->enc.textUtf8 ? TEXT_UTF8 : o->enc.textCp1251 ? TEXT_CP1251 : TEXT_SJIS);
+		o->enc.textUtf8 ? TEXT_UTF8 : o->enc.textCp1251 ? TEXT_CP1251
+		: o->enc.textSakura ? TEXT_SAKURA : TEXT_SJIS);
 }
 
 // the byte length of the character at s in the current encoding
@@ -341,6 +393,8 @@ int TextIsWide(OpenBGI_t* o, uint32_t code, int len)
 		return code >= 0x80 && !(code >= 0xff61 && code < 0xffa0);
 	if(o->enc.textCp1251)
 		return code >= 0x80;
+	if(o->enc.textSakura)
+		return 0; // the repack's codec runs the whole text in the half-width grid
 	return len == 2;
 }
 
@@ -349,6 +403,26 @@ int TextIsWide(OpenBGI_t* o, uint32_t code, int len)
  * page has no name for the code), 1 .. 4 bytes of UTF-8; the count */
 int TextPutChar(OpenBGI_t* o, char* dst, uint32_t code)
 {
+	if(o->enc.textSakura)
+	{
+		/* the storage byte of a code of the repack's codec: the
+		 * inverse of SakuraChar, so a byte the engine read comes back as
+		 * the byte it was - the history and the saved names keep the
+		 * scripts' own storage space (a plain CP1251 byte would fail the
+		 * game's own string compares).  The scan runs downward so a codec
+		 * cell wins over the plain byte it shadows: '.' (0x2E) would
+		 * round-trip to the codec's own 0xA5 full stop, not to the bare
+		 * ASCII period the game's scripts never store */
+		int i;
+		for(i = 0xFF; i >= 0x20; i--)
+			if(SakuraChar((uint8_t)i) == code)
+			{
+				dst[0] = (char)i;
+				return 1;
+			}
+		dst[0] = code < 0x80 ? (char)code : '?';
+		return 1;
+	}
 	if(o->enc.textCp1251)
 	{
 		int i;
@@ -411,7 +485,7 @@ uint32_t TextTableChar(OpenBGI_t* o, const char** p)
 	uint32_t c;
 	int dbcs = SjisGetChar(&c, *p);
 	*p += dbcs ? 2 : 1;
-	if(o->enc.textUtf8 || o->enc.textCp1251)
+	if(o->enc.textUtf8 || o->enc.textCp1251 || o->enc.textSakura)
 	{
 		if(dbcs)
 			c = Sjis_CodePoint((uint16_t)c);

@@ -97,6 +97,16 @@ static uint32_t CodePoint(OpenBGI_t* o, const char* s, int len)
 		TextGetCharMode(&cp, NULL, s, TEXT_CP1251);
 		return cp;
 	}
+	if(o->enc.textSakura)
+	{
+		/* the Sakuranouta repack's storage codec: the
+		 * byte's own code point - the repack's yasu.ttf carries the letter's
+		 * outline at that very cell (its Cyrillic block is a shifted decoy),
+		 * exactly what the Windows build's TextOutA resolved to */
+		uint32_t cp;
+		TextGetCharMode(&cp, NULL, s, TEXT_SAKURA);
+		return cp;
+	}
 	if(o->enc.textUtf8)
 	{
 		int n;

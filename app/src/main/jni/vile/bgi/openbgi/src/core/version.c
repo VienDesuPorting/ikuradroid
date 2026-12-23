@@ -211,11 +211,15 @@ static const struct
 	{"WakabaironoQuartet", "1.653", "356c723797b811b1", NULL, NULL},
 	{"NekoTsukuSakura", "1.654", "5a7697688ca95d06", NULL, NULL},
 	// Sakura no Uta (Makura), the Russian fan repack (vk.com/yasuragivn): its scripts
-	// store CP1251 bytes and its own font (yasu.ttf, a shift-codec face with the
-	// Cyrillic at the ASCII positions) draws them - without these options the engine
-	// reads the bytes as Shift-JIS and every letter renders as the Latin-1 glyph of
-	// the raw byte (the storage codec - see strutil.h).  The hash is of the repack's programs.
-	{"Sakuranouta", "1.616", "28739b33e8e4d36c", "Sakura no Uta (RU repack)", "--text=cp1251 --font-file=yasu.ttf"},
+	// store the patch's own storage codec (the Cyrillic on the ASCII bytes, the
+	// punctuation on odd CP1251-area cells) and its own font yasu.ttf (a
+	// shift-codec face with the Cyrillic at the ASCII positions, and a plain
+	// Unicode Cyrillic set) draws them - without these options the engine reads
+	// the bytes as Shift-JIS and every letter renders as the Latin-1 glyph of
+	// the raw byte (the storage codec - see strutil.h).  The hash is of the repack's
+	// programs.  --text=sakura decodes the storage codec to Unicode, so the
+	// glyphs and the cell widths match the repack's own Windows build.
+	{"Sakuranouta", "1.616", "28739b33e8e4d36c", "Sakura no Uta (RU repack)", "--text=sakura --font-file=yasu.ttf"},
 	// Yoake mae yori Ruri iro na (August), 1.658.2: the Windows 10 release, its PS2 and
 	// Moonlight Cradle versions; 1.659's opcodes less "81 01" and its behaviour, so 1.659's profile
 	{"YoakemaeyoriRuriironaWin10", "1.659", "f661e3a9fb4a4980", NULL, NULL},

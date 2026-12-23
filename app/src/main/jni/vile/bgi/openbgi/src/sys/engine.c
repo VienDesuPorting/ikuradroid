@@ -655,8 +655,14 @@ static void Engine_ParseOptions(OpenBGI_t* o, char* cmd)
 				Text_SetEncoding(o, TEXT_UTF8);
 			else if(strcmp(mode, "cp1251") == 0 || strcmp(mode, "cp-1251") == 0 || strcmp(mode, "windows-1251") == 0)
 				Text_SetEncoding(o, TEXT_CP1251);
+			else if(strcmp(mode, "sakura") == 0 || strcmp(mode, "sakura1251") == 0)
+				/* the "Sakura no Uta" RU repack's own storage codec:
+				 * the Cyrillic on the ASCII bytes, the punctuation on odd
+				 * CP1251-area cells - decoded to the Unicode characters the
+				 * repack's Windows build draws for them */
+				Text_SetEncoding(o, TEXT_SAKURA);
 			else
-				fprintf(stderr, "openbgi: unknown text encoding in %s (sjis, utf8 or cp1251)\n", opt);
+				fprintf(stderr, "openbgi: unknown text encoding in %s (sjis, utf8, cp1251 or sakura)\n", opt);
 		}
 		else if(strncmp(opt, "--font-file=", 12) == 0)
 		{
