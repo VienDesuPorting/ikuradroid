@@ -117,6 +117,20 @@ static char gUserData[PATH_MAX_]; // native, a trailing '/'; "" for none
 static char gCwd[PATH_MAX_];      // the engine's current directory, a key ("" the game directory)
 static char gFontPath[PATH_MAX_]; // the game folder's default.ttf, "" for none
 
+/* The message-box notice: what the glue turns into the launcher's shared
+ * log line (the device's ikuradroid_log; the engine's own boxes are
+ * ASCII, but the game font that now stands in for every face would draw
+ * them as garbage).  NULL: no receiver, the boxes only go to the
+ * engine's log file as before. */
+typedef void (*OBGIHost_MessageFn)(const char* caption, const char* text);
+static OBGIHost_MessageFn gOnMessage;
+
+static void NotifyMessage(const char* caption, const char* text)
+{
+        if(gOnMessage)
+                gOnMessage(caption, text);
+}
+
 /* Frame dumps for visual verification of a headless run: with
  * IKURADROID_BGI_SHOT=<dir> set, every frame the engine presented is
  * saved as a 24-bit BMP into the folder (at most once per
@@ -840,6 +854,7 @@ static void AnswerRequests(OpenBGI_t* o)
                         Log("message box: [%s] %s",
                                 q.u.message.caption ? q.u.message.caption : "",
                                 q.u.message.text ? q.u.message.text : "");
+                        NotifyMessage(q.u.message.caption, q.u.message.text);
                         if(buttons == OPENBGI_MB_YESNO)
                                 answer = second ? OPENBGI_IDNO : OPENBGI_IDYES;
                         else if(buttons == OPENBGI_MB_RETRYCANCEL || (buttons == OPENBGI_MB_OKCANCEL && second))
@@ -915,7 +930,7 @@ static int VkOf(SDL_Keycode key)
 
 // ---- the host -----------------------------------------------------------------------------------
 
-int OBGIHost_Run(const char* game_dir, const char* log_path)
+int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn on_message)
 {
         OpenBGI_Host_t host;
         OpenBGI_Frame_t f;
@@ -930,6 +945,8 @@ int OBGIHost_Run(const char* game_dir, const char* log_path)
 
         if(!game_dir || !game_dir[0])
                 return -1;
+
+        gOnMessage = on_message;
 
         /* The engine's native paths are absolute ones of this file system;
          * the previous working directory is restored on the way out so a

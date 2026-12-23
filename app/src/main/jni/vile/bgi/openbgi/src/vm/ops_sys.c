@@ -365,12 +365,17 @@ static int Opcode_Sys_Galloc(OpenBGI_t* o, Thread_t* t) // 80 20: size → p
 	return 0;
 }
 
-// free a block of "80 20"; a pointer that is not one is a script error
+/* free a block of "80 20".  A pointer that is not one is a script error -
+ * but 0 is not: the original's GlobalFree(NULL) is a silent no-op, and
+ * the games bank on it (Sakuranouta's userdata save path allocates its
+ * string-table buffer only when the table is non-empty and frees the
+ * local unconditionally at the exit - the plain 0 reach when the table
+ * was empty).  0 answers 0, as GlobalFree(NULL) answers NULL. */
 static int Opcode_Sys_Gfree(OpenBGI_t* o, Thread_t* t) // 80 21: p → ok
 {
 	uint32_t p = Thread_Pop(t);
-	int ok = GFree(o, p);
-	if(!ok)
+	int ok = p == 0 ? 0 : GFree(o, p);
+	if(p != 0 && !ok)
 		SYS_ERROR(o, t, MSG_GFREE_BAD_ADDRESS, p);
 	Thread_Push(t, (uint32_t)ok);
 	return 0;

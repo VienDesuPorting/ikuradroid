@@ -49,8 +49,14 @@
 /* Embedded host entry (bgi/openbgi_host.c, C): the engine lifecycle
  * stays on the C side of the seam, next to the vendored core. The
  * second argument is the log channel path (NULL/empty = legacy
- * openbgi.log next to the game). */
-extern "C" int OBGIHost_Run(const char *game_dir, const char *log_path);
+ * openbgi.log next to the game); the third receives every engine
+ * message box (caption + text, ASCII) so it can be logged into the
+ * shared launcher log - the engine's own boxes would otherwise only
+ * be drawn into the picture with whatever font the game installed
+ * (the RU repack's shift-codec font renders them as garbage). */
+extern "C" int OBGIHost_Run(const char *game_dir, const char *log_path,
+                            void (*on_message)(const char *caption,
+                                               const char *text));
 
 static bool bgi_readable(const char *dir, const char *name)
 {
@@ -238,6 +244,33 @@ bool BGIDroidProbe(const char *dir)
     return false;
 }
 
+/* The engine raised a message box (its own - errors, install notices;
+ * the game's scripted boxes carry "(script)" captions): forward it into
+ * the shared launcher log, one ASCII line - the engine's texts are
+ * already ASCII, and the in-picture copy drawn with the game's font is
+ * unreadable on the RU repack.  Nothing but the line breaks is
+ * touched; the file copy (BGIError.txt) the engine keeps on its own. */
+static void BGIDroidOnMessage(const char *caption, const char *text)
+{
+    char line[1024];
+    const char *src = text ? text : "";
+    size_t o = 0;
+    for (size_t i = 0; src[i] && o + 1 < sizeof line; i++) {
+        char c = src[i];
+        if (c == '\r')
+            continue; /* the CR of the CRLF pairs */
+        if (c == '\n') { /* the multi-line context collapses to one line */
+            if (o && line[o - 1] != ' ')
+                line[o++] = ' ';
+            continue;
+        }
+        line[o++] = c;
+    }
+    line[o] = '\0';
+    LogError("BGI: message box: [%s] %s",
+             caption ? caption : "message", line);
+}
+
 int BGIDroidRun(const char *dir)
 {
     /* The log channel: park the engine log next to the shared launcher
@@ -258,7 +291,8 @@ int BGIDroidRun(const char *dir)
     }
 
     LogMessage("BGI: OpenBGI runtime takes over: %s", dir ? dir : "(cwd)");
-    int retval = OBGIHost_Run(dir, logpath[0] ? logpath : NULL);
+    int retval = OBGIHost_Run(dir, logpath[0] ? logpath : NULL,
+                              BGIDroidOnMessage);
     if (retval)
         LogError("BGI: OpenBGI runtime finished with code %d: %s",
                  retval, dir ? dir : "(null)");
