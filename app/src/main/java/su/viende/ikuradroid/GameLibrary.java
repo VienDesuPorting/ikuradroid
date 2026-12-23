@@ -123,9 +123,12 @@ public final class GameLibrary {
      * off the caption (credits, patch versions, episode tags) and
      * prefers the script's versionstr title when the caption was
      * trashed - folders that were searched with the polluted caption
-     * get one fresh try with the clean one.
+     * get one fresh try with the clean one. Version 5: OpenBGI tiles
+     * are searched by the engine's own detection name now (the native
+     * probe in bgi/bgi_glue.cpp) - folders that were searched by their
+     * raw folder name get one fresh try with the real title.
      */
-    private static final int AUTO_COVER_MATCHER_VERSION = 4;
+    private static final int AUTO_COVER_MATCHER_VERSION = 5;
     private static final String INSTALL_DIR = "games";
 
     private GameLibrary() {
@@ -737,6 +740,9 @@ public final class GameLibrary {
         if ("NScripter".equals(engine)) {
             return probeNscrTitle(dir);
         }
+        if ("OpenBGI".equals(engine)) {
+            return probeBgiTitle(dir);
+        }
         return null;
     }
 
@@ -819,6 +825,29 @@ public final class GameLibrary {
 
     /** Native probe implementation (ons_title.cpp); UTF-8, "" when absent. */
     private static native String probeNscrTitleNative(String dir);
+
+    /** The same probe for OpenBGI titles (jni/vile/bgi/bgi_glue.cpp): the
+     *  engine's own detection weighs the game's boot program and
+     *  sysprg.arc against the built-in games table, and the matched
+     *  entry's launcher name becomes the tile name and the cover search
+     *  term ("Sakura no Uta" of the RU repack - the folder name never
+     *  matched anything). UTF-8, "" when nothing matched. */
+    private static native String probeBgiTitleNative(String dir);
+
+    /** probeBgiTitleNative guarded the way the other probes are: the
+     *  library works without any probe, a missing .so or a probe that
+     *  answers nothing simply leaves the folder name in place. */
+    private static String probeBgiTitle(File dir) {
+        if (!sNativeReady) {
+            return null;
+        }
+        try {
+            String title = probeBgiTitleNative(dir.getAbsolutePath());
+            return title != null && title.length() > 0 ? title : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 
     /** libikuradroid.so is normally already loaded by SDLActivity; this
      * static load is a safety net for early library walks. Probing is

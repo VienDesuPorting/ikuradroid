@@ -15,6 +15,11 @@
     <string name="menu_save">Save</string>
     <string name="menu_load">Load</string>
     <string name="menu_history">History</string>
+    <!-- OpenBGI sheet row: shares the launcher's log of the run -->
+    <string name="menu_log">Log</string>
+    <!-- OpenBGI sheet row: the ESC overlay-cancel (closes the game's own
+         backlog / save menu / boxes, the swipe-right's equal) -->
+    <string name="menu_close_overlay">Close</string>
     <string name="menu_skip">Skip</string>
     <string name="menu_settings">Settings</string>
     <string name="menu_settings_stub">Will be improved in the next version</string>

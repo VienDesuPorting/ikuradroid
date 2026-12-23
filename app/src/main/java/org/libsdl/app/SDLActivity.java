@@ -625,6 +625,31 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         }
     }
 
+    /** True while an OpenBGI title owns the engine thread (the embedded
+     *  host of bgi/openbgi_host.c). Shapes the M3 sheet for BGI: Title
+     *  goes through the host's command queue (the PC's F4 = WM_CLOSE),
+     *  Save/Load/Log tap the game's own quick-menu buttons (the tap
+     *  way - the Sakuranouta script binds no PC hotkey, its button row
+     *  is the one input it listens to), and a Close-overlay row sends
+     *  the ESC the PC's overlays answer to. Old .so builds without the
+     *  hooks keep the ViLE layout. */
+    private boolean isBgiActive() {
+        try {
+            return nativeIsBgiActive();
+        } catch (UnsatisfiedLinkError ignored) {
+            return false;
+        }
+    }
+
+    /** One PC hotkey to the OpenBGI engine: the keydown and its release
+     *  as one pair. The host's VkOf maps F4/F5/F6 (and every other key
+     *  of the PC map) onto the engine's own virtual keys, so this is
+     *  the fallback the rows use on an old .so without the queue. */
+    private void bgiMenuKey(int keycode) {
+        onNativeKeyDown(keycode);
+        onNativeKeyUp(keycode);
+    }
+
     private void showGameMenu() {
         // Never stack a second sheet over a live one: the dialog is
         // tracked as a field, so repeated triggers cannot pile up
@@ -638,14 +663,22 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         LinearLayout items = (LinearLayout) root.findViewById(R.id.ingame_items);
 
         final boolean nscrActive = isOnscripterActive();
-        addMenuRow(sheet, items, R.drawable.ic_ingame_title, R.string.menu_title, 0, true,
-                () -> {
-                    // Title: F8 is StdTitle for ViLE and systemcall reset
-                    // for ONScripter; both engines act on the keydown, the
-                    // matching keyup is a no-op for them.
-                    onNativeKeyDown(KeyEvent.KEYCODE_F8);
-                    onNativeKeyUp(KeyEvent.KEYCODE_F8);
-                });
+        final boolean bgiActive = isBgiActive();
+        // No Title row over a BGI title: the phone told how the game
+        // answers it - the WM_CLOSE the script sees is a plain exit,
+        // there is no in-game way back to the title screen, so the row
+        // behaved as a second Quit. The Quit row below ends the run
+        // already; the sheet over a BGI title starts at Save.
+        if (!bgiActive) {
+            addMenuRow(sheet, items, R.drawable.ic_ingame_title, R.string.menu_title, 0, true,
+                    () -> {
+                        // Title: F8 is StdTitle for ViLE and systemcall reset
+                        // for ONScripter; both engines act on the keydown, the
+                        // matching keyup is a no-op for them.
+                        onNativeKeyDown(KeyEvent.KEYCODE_F8);
+                        onNativeKeyUp(KeyEvent.KEYCODE_F8);
+                    });
+        }
         addMenuRow(sheet, items, R.drawable.ic_ingame_save, R.string.menu_save, 0, true,
                 // Java slot dialog replaces the old F6 -> native StdSave
                 // detour; the engine still does the actual save.
@@ -662,6 +695,37 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                         onNativeKeyDown(KeyEvent.KEYCODE_H);
                         onNativeKeyUp(KeyEvent.KEYCODE_H);
                     });
+        }
+        if (bgiActive) {
+            // The in-game backlog, opened the way the game's own quick
+            // menu opens it: a tap on its «Лог» button (the host queues
+            // the tap on the engine's thread).  The PC's wheel gesture
+            // the touch screen has no match for, and the Sakuranouta
+            // script reads its button row, not keys.
+            addMenuRow(sheet, items, R.drawable.ic_ingame_history, R.string.menu_history, 0, true,
+                    () -> {
+                        if (!nativeBgiQuickMenu(0 /* LOG */)) {
+                            shareLastRunLog(); // old .so: the launcher's log
+                        }
+                    });
+            // «Закрыть»: the overlay-cancel (the PC's ESC over the game's
+            // own screens - the backlog, the save menu, the boxes): the
+            // swipe-right's equal for the touch screen, as a row, so a
+            // menu never needs a gesture to be closed.  Over the plain
+            // textbox it is a plain no-op (the script ignores the key).
+            addMenuRow(sheet, items, R.drawable.ic_arrow_back, R.string.menu_close_overlay, 0, true,
+                    () -> {
+                        if (!nativeBgiCommand(2 /* ESCAPE */)) {
+                            bgiMenuKey(KeyEvent.KEYCODE_ESCAPE);
+                        }
+                    });
+        }
+        if (!bgiActive) {
+            // The BGI runtime's own log of the run, for every engine
+            // alike: the launcher's last-run.log tail through the system
+            // share sheet, exactly as the settings screen shares it.
+            addMenuRow(sheet, items, R.drawable.ic_ingame_log, R.string.menu_log, 0, true,
+                    () -> shareLastRunLog());
         }
         addMenuRow(sheet, items, R.drawable.ic_ingame_skip, R.string.menu_skip,
                 skip ? R.string.skip_on : R.string.skip_off, true,
@@ -712,7 +776,72 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // then join a thread that is asleep on the resume
         // semaphore - the UI thread hangs and the library screen
         // comes up deaf to touches.
+        if (isBgiActive()) {
+            // OpenBGI: WM_CLOSE through the host's queue first, so the
+            // engine tears down on its own thread (OBGIHost_Run returns
+            // and the shutdown is the same clean path a PC window's close
+            // box takes). The plain nativeSendQuit is the fallback for
+            // an old .so without the queue.
+            if (nativeBgiCommand(1 /* QUIT */)) {
+                return;
+            }
+        }
         nativeSendQuit();
+    }
+
+    /** Shares the launcher's log of the current run (the file the
+     *  --logfile argument points the engines at): the same share sheet
+     *  the settings screen builds, but for the run that is on screen
+     *  right now.  An empty or missing log floats the same notice the
+     *  settings screen shows. */
+    private void shareLastRunLog() {
+        java.io.File dir = getExternalFilesDir(null);
+        java.io.File log = dir == null ? null
+                : new java.io.File(dir, "last-run.log");
+        if (log == null || !log.exists() || log.length() == 0) {
+            toast(getString(R.string.share_log_empty));
+            return;
+        }
+        // The tail, cut at a line break, exactly as SettingsActivity
+        // reads it: a full BGI run is megabytes of frame noise, the
+        // interesting part (the boot decisions, the boxes) is at the
+        // end.
+        byte[] raw = new byte[(int) Math.min(log.length(), 64 * 1024)];
+        String text;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(log)) {
+            long skip = log.length() - raw.length;
+            while (skip > 0) {
+                long n = in.skip(skip);
+                if (n <= 0) break;
+                skip -= n;
+            }
+            int read = 0;
+            while (read < raw.length) {
+                int n = in.read(raw, read, raw.length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            int start = 0;
+            for (int i = 1; i < read; i++) {
+                if (raw[i - 1] == '\n') start = i; // the first whole line
+            }
+            text = new String(raw, start, read - start, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            toast(getString(R.string.share_log_empty));
+            return;
+        }
+        if (text.trim().isEmpty()) {
+            toast(getString(R.string.share_log_empty));
+            return;
+        }
+        android.content.Intent send = new android.content.Intent(
+                android.content.Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(android.content.Intent.EXTRA_SUBJECT,
+                getString(R.string.share_log_title));
+        send.putExtra(android.content.Intent.EXTRA_TEXT, text);
+        startActivity(android.content.Intent.createChooser(send,
+                getString(R.string.share_log_title)));
     }
 
     private void addMenuRow(final BottomSheetDialog sheet, LinearLayout items,
@@ -849,6 +978,19 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             }
         } catch (UnsatisfiedLinkError ignored) {
             // Old .so without the nscr hook - fall through to the prefix path.
+        }
+        // OpenBGI titles keep their saves as BGInnnn.cad in the game
+        // folder and drive their own save/load screens from the script:
+        // the Java slot dialog cannot serve them, and the PC's F6/F5
+        // hotkeys are not bound by the Sakuranouta script - what
+        // opens the screens on the PC is the quick menu's own buttons,
+        // so the tap the host queues is the one input the script
+        // answers (an old .so without the hook keeps the key fallback).
+        if (isBgiActive()) {
+            if (!nativeBgiQuickMenu(saveMode ? 1 /* SAVE */ : 2 /* LOAD */)) {
+                bgiMenuKey(saveMode ? KeyEvent.KEYCODE_F6 : KeyEvent.KEYCODE_F5);
+            }
+            return;
         }
         String prefix = null;
         try {
@@ -1129,6 +1271,16 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             if (!SDLActivity.mBrokenLibraries) {
                 pauseMixer();
             }
+            // OpenBGI runs its own sound device, out of the mixer's
+            // reach (openbgi_host.c): tell the host to pause it too, or
+            // a swiped-away app keeps playing its music - the SDL event
+            // pump of the engine loop never blocks on the pause
+            // semaphore, so SDL's own background pause never fires for
+            // it.  Old .so builds without the hook simply miss this.
+            try {
+                nativeBgiSetAudioPaused(true);
+            } catch (UnsatisfiedLinkError ignored) {
+            }
             pauseNativeThread();
         }
     }
@@ -1142,6 +1294,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             mHIDDeviceManager.setFrozen(false);
         }
         if (!mHasMultiWindow) {
+            try {
+                nativeBgiSetAudioPaused(false);
+            } catch (UnsatisfiedLinkError ignored) {
+            }
             resumeNativeThread();
             if (!SDLActivity.mBrokenLibraries) {
                 resumeMixer();
@@ -1641,6 +1797,20 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     // ONScripter game owns the screen - Save/Load then go through the
     // engine's own menu instead of the native slot dialog.
     public static native boolean nativeIsOnscripterActive();
+    // OpenBGI runtime hooks (jni/vile/bgi/bgi_glue.cpp): the same pattern.
+    // nativeIsBgiActive: true while the embedded host runs a BGI title.
+    // nativeBgiCommand: one-shot menu asks into the engine's frame loop
+    // (0 title, 1 quit, 2 escape - the PC's ESC over the game's own
+    // overlays) - false when the .so is too old to have the queue, the
+    // caller then falls back to key synthesis.  nativeBgiQuickMenu taps
+    // the game's own quick-menu button (0 log, 1 save, 2 load) - the
+    // quick-menu tap way - the only input the Sakuranouta script listens to.  The
+    // audio pause carries the app's background state over to the host's
+    // own sound device.
+    public static native boolean nativeIsBgiActive();
+    public static native boolean nativeBgiCommand(int cmd);
+    public static native boolean nativeBgiQuickMenu(int which);
+    public static native void nativeBgiSetAudioPaused(boolean paused);
     public static native void nativeQuit();
     public static native void nativePause();
     public static native void nativeResume();

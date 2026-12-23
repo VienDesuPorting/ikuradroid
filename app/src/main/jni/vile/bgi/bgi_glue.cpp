@@ -46,6 +46,8 @@
 #include <string.h>
 #include <dirent.h>
 
+#include <jni.h>
+
 /* Embedded host entry (bgi/openbgi_host.c, C): the engine lifecycle
  * stays on the C side of the seam, next to the vendored core. The
  * second argument is the log channel path (NULL/empty = legacy
@@ -57,6 +59,185 @@
 extern "C" int OBGIHost_Run(const char *game_dir, const char *log_path,
                             void (*on_message)(const char *caption,
                                                const char *text));
+
+/* The same host's UI hooks (bgi/openbgi_host.c): IsActive says the BGI
+ * runtime owns the screen (the M3 sheet shapes itself on it), Command
+ * queues the one-shot menu asks (title / quit / escape) for the engine's
+ * frame loop, QuickMenu taps the game's own quick-menu button (save /
+ * load / log - the quick-menu tap way: the Sakuranouta script binds no PC hotkey,
+ * its button row is the one input it listens to), SetAudioPaused
+ * carries the app's background state over so a swiped-away game does
+ * not keep playing its music. */
+extern "C" int OBGIHost_IsActive(void);
+extern "C" int OBGIHost_Command(int cmd);
+extern "C" int OBGIHost_QuickMenu(int which);
+extern "C" void OBGIHost_SetAudioPaused(int paused);
+
+/* ---- the Java hooks of the host (SDLActivity's M3 sheet) ------
+ *
+ * The same pattern as ons_glue.cpp's nativeIsOnscripterActive: the BGI
+ * runtime parks its state in the host's globals, and the menu only
+ * reads.  Title and Quit go through the host's command queue - the
+ * engine's thread is the only one that may touch it, the same reason
+ * ViLE's saves travel as SDL_USEREVENTs (ikurajni.cpp). */
+#define BGI_HOST_CMD_TITLE  0
+#define BGI_HOST_CMD_QUIT   1
+#define BGI_HOST_CMD_ESCAPE 2
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_libsdl_app_SDLActivity_nativeIsBgiActive(JNIEnv *, jclass)
+{
+    return OBGIHost_IsActive() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_libsdl_app_SDLActivity_nativeBgiCommand(JNIEnv *, jclass,
+                                                 jint cmd)
+{
+    /* the host's own command ids: 0 title, 1 quit, 2 escape (the
+     * overlay-cancel) - passed straight through, -1 = fallback */
+    return OBGIHost_Command((int)cmd) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_libsdl_app_SDLActivity_nativeBgiQuickMenu(JNIEnv *, jclass,
+                                                  jint which)
+{
+    /* 0 log, 1 save, 2 load (the host's kQuickMenu constants) */
+    return OBGIHost_QuickMenu((int)which) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_libsdl_app_SDLActivity_nativeBgiSetAudioPaused(JNIEnv *, jclass,
+                                                        jint paused)
+{
+    OBGIHost_SetAudioPaused(paused != 0);
+}
+
+/* ---- the library's tile-name probe (GameLibrary.java) ------
+ *
+ * The same pattern as nscr/ons_title.cpp's probeNscrTitleNative: the
+ * game's own files name the tile, so the VNDB cover search has a real
+ * title to query instead of the folder's name.  The host runs the
+ * engine's own detection on the folder (OBGIHost_ProbeTitle below) -
+ * the boot program and sysprg.arc weighed against the built-in games
+ * table, the matched entry's launcher name ("Sakura no Uta (RU
+ * repack)" of the RU repack).  The probe never runs while a game is
+ * up, and reads the folder only. */
+
+extern "C" int OBGIHost_ProbeTitle(const char *dir, char *out, size_t n);
+
+/* One trailing parenthesized/bracketed qualifier off the probed name:
+ * "(RU repack)", "(trial)", "[ENG]" - publisher/translator debris the
+ * VNDB search would miss on (the same trim the NScripter probe makes
+ * of its captions). A real subtitle never rides in a trailing group -
+ * it comes after a comma or a colon - so one clean cut of a short
+ * group is enough; anything else is kept as it is. */
+static void bgi_trim_qualifier(char *s)
+{
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t'))
+        s[--n] = 0;
+    if (n < 3)
+        return;
+    char close = s[n - 1];
+    if (close != ')' && close != ']')
+        return;
+    size_t i = n - 2;
+    while (i > 0 && s[i] != (close == ')' ? '(' : '['))
+        i--;
+    if (s[i] != (close == ')' ? '(' : '['))
+        return;
+    size_t inside = n - 2 - i; /* the chars between the pair */
+    if (inside < 1 || inside > 24)
+        return;
+    for (size_t k = i + 1; k < n - 1; k++) {
+        char c = s[k];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == ' ' || c == '&' ||
+              c == '\'' || c == '-' || c == '.' || (signed char)c < 0))
+            return; /* not words - a bracketed subtitle stays */
+    }
+    if (i == 0)
+        return; /* the group is the whole string: keep it */
+    while (i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t'))
+        i--;
+    if (i == 0)
+        return; /* nothing but the group and spaces: keep it */
+    s[i] = 0;
+}
+
+/* The next code point of the UTF-8 at s (at most n bytes): its value
+ * and how many bytes it took, -1 for an invalid sequence.  The probe
+ * output is table names and UTF-8 conversions of the engine's, but the
+ * JNI bridge validates anyway: NewStringUTF aborts the whole runtime
+ * on any non-UTF-8 byte sequence, not just the call (the same safety
+ * net ons_title.cpp keeps). */
+static int bgi_utf8_cp(const char *s, size_t n, size_t *adv)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    if (n < 1)
+        return -1;
+    if (p[0] < 0x80) {
+        *adv = 1;
+        return p[0];
+    }
+    if (n < 2)
+        return -1;
+    if (p[0] >= 0xc2 && p[0] <= 0xdf && (p[1] & 0xc0) == 0x80) {
+        *adv = 2;
+        return ((p[0] & 0x1f) << 6) | (p[1] & 0x3f);
+    }
+    if (n < 3)
+        return -1;
+    if (p[0] >= 0xe0 && p[0] <= 0xef && (p[1] & 0xc0) == 0x80 &&
+        (p[2] & 0xc0) == 0x80) {
+        *adv = 3;
+        return ((p[0] & 0x0f) << 12) | ((p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+    }
+    return -1; /* the 4-byte range never reaches the table's names */
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_su_viende_ikuradroid_GameLibrary_probeBgiTitleNative(JNIEnv *env,
+                                                          jclass,
+                                                          jstring jdir)
+{
+    char out[256];
+    out[0] = 0;
+    if (jdir) {
+        const char *dir = env->GetStringUTFChars(jdir, NULL);
+        if (dir) {
+            OBGIHost_ProbeTitle(dir, out, sizeof out);
+            env->ReleaseStringUTFChars(jdir, dir);
+        }
+    }
+    bgi_trim_qualifier(out);
+
+    /* Final safety net: every byte of the result valid UTF-8 before it
+     * reaches NewStringUTF, or the library scan dies with the runtime
+     * (see bgi_utf8_cp). */
+    {
+        size_t n = strlen(out), i = 0, w = 0;
+        while (i < n) {
+            size_t adv = 0;
+            int cp = bgi_utf8_cp(out + i, n - i, &adv);
+            bool ok = cp >= 0x20 && cp != 0x7f &&
+                      !(cp >= 0xd800 && cp <= 0xdfff);
+            if (!ok) {
+                out[w++] = '?';
+                i++;
+                continue;
+            }
+            if (i != w)
+                memmove(out + w, out + i, adv);
+            w += adv;
+            i += adv;
+        }
+        out[w] = 0;
+    }
+    return env->NewStringUTF(out);
+}
 
 static bool bgi_readable(const char *dir, const char *name)
 {

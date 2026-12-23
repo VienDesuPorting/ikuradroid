@@ -32,6 +32,14 @@
 
 #include "openbgi.h"
 
+/* The engine's own detection, for the library's title probe
+ * (OBGIHost_ProbeTitle below): the internal headers of the core the
+ * module compiles as one library with this host (Android.mk's include
+ * roots) - the built-in games table and the program-weighing entry
+ * points. */
+#include "bgi/detect.h"
+#include "bgi/version.h"
+
 #include <SDL.h>
 
 #include <dirent.h>
@@ -47,6 +55,184 @@
 #include <unistd.h>
 
 static int ToFingerPixels(SDL_Renderer* presenter, float nx, float ny, float* x, float* y);
+
+// ---- the host's worker queue ---------------------------------------------------------------------
+//
+// The Java in-game menu (SDLActivity's M3 sheet) reaches the engine the
+// same way the ONScripter runtime does (ons_glue.cpp's
+// g_ons_runtime_active): a flag that says the BGI runtime owns the
+// screen, and one-shot commands the frame loop picks up between two
+// frames - the engine's own thread is the only one that may touch it, so
+// a command from the UI thread is parked in this queue and executed at
+// the top of the next frame, like any SDL event of the stand's driver.
+//
+// The tap commands duplicate the game's own quick-menu buttons:
+// the Sakuranouta script draws its button row itself and listens only
+// to taps on it - no PC hotkey is bound (the F5/F6 synthesis
+// reached the engine as a plain event-3 key, which the script ignores),
+// so Save/Load/Log of the M3 sheet tap the same buttons the on-screen
+// quick menu does.  The centers are picture pixels of the 1280x720
+// frame (measured off the stand frames and the phone screenshots;
+// the row sits at y≈545, the buttons step 62 px).
+// The constants live here - every game draws its own row, but the
+// launcher only carries Sakuranouta today, and a wrong tap is just a
+// click on the textbox (harmless text advance).
+
+enum
+{
+        HOST_CMD_TITLE,  // back to the game's own title menu (F4, WM_CLOSE)
+        HOST_CMD_QUIT,   // end the run (the M3 sheet's Quit row)
+        HOST_CMD_ESCAPE, // close the game's own overlay (backlog, boxes)
+        HOST_CMD_TAP,    // a tap at a quick-menu button (x/y in the slot)
+        HOST_CMD__COUNT
+};
+
+static const int kQuickMenu[][2] =            // picture pixels, 1280x720
+{
+        {740, 545},   // Лог (the backlog)
+        {802, 545},   // Сохран. (the save screen)
+        {860, 545}    // Загр. (the load screen)
+};
+#define QUICK_LOG    0
+#define QUICK_SAVE   1
+#define QUICK_LOAD   2
+
+static volatile int gHostAlive;               // 1 while OBGIHost_Run's loop spins
+static volatile int gHostCmds[8];              // queued command ids (0 = empty)
+static volatile int gHostCmdX[8];              // the TAP's picture x
+static volatile int gHostCmdY[8];              // the TAP's picture y
+static volatile int gHostAudioPaused;          // 1 while the app is in the background
+
+int OBGIHost_IsActive(void)
+{
+        return gHostAlive;
+}
+
+/* The TAP variant of the queue (the tap's picture-pixel x/y ride in the
+ * slot) - declared first, OBGIHost_Command is its plain wrapper. */
+int OBGIHost_CommandAt(int cmd, int x, int y);
+
+/* Queue one command for the frame loop.  TITLE and QUIT coalesce - every
+ * tap lands in the same close.  Returns 0 when queued, -1 when the queue
+ * is full or the engine is not running (the Java side then falls back to
+ * its own key synthesis, as old .so builds always did). */
+int OBGIHost_Command(int cmd)
+{
+        return OBGIHost_CommandAt(cmd, 0, 0);
+}
+
+int OBGIHost_CommandAt(int cmd, int x, int y)
+{
+        int i;
+        if(!gHostAlive || cmd < 0 || cmd >= HOST_CMD__COUNT)
+                return -1;
+        for(i = 0; i < (int)(sizeof gHostCmds / sizeof gHostCmds[0]); i++)
+        {
+                if(gHostCmds[i] == 0)
+                {
+                        gHostCmds[i] = cmd + 1; // 0 is the empty mark
+                        gHostCmdX[i] = x;
+                        gHostCmdY[i] = y;
+                        return 0;
+                }
+                if(cmd == HOST_CMD_TITLE && gHostCmds[i] == HOST_CMD_TITLE + 1)
+                        return 0; // already asked
+                if(cmd == HOST_CMD_QUIT && gHostCmds[i] == HOST_CMD_QUIT + 1)
+                        return 0;
+        }
+        return -1;
+}
+
+/* Queue a quick-menu tap (the picture constants above): the M3 sheet's
+ * Save/Load/Log rows, driven exactly as the player's own tap on the
+ * game's button row. */
+int OBGIHost_QuickMenu(int which)
+{
+        if(which < 0 || (size_t)which >= sizeof kQuickMenu / sizeof kQuickMenu[0])
+                return -1;
+        return OBGIHost_CommandAt(HOST_CMD_TAP, kQuickMenu[which][0], kQuickMenu[which][1]);
+}
+
+/* The app went to the background or came back: pause or resume the
+ * sound device, so a swiped-away app does not keep playing its music
+ * (SDL's own pause only fires when the event pump blocks on the pause
+ * semaphore - the non-blocking pump the engine loop uses never blocks,
+ * and ANDROIDAUDIO_PauseDevices therefore never runs for it).  Safe to
+ * call from any thread; a device that is already closed is ignored. */
+static void HostSetAudioPaused(SDL_AudioDeviceID audio, int paused)
+{
+        if(audio)
+                SDL_PauseAudioDevice(audio, paused);
+}
+
+void OBGIHost_SetAudioPaused(int paused)
+{
+        gHostAudioPaused = paused; // a device that comes up later starts silent
+}
+
+static void DrainCommands(OpenBGI_t* o, SDL_AudioDeviceID audio)
+{
+        int i;
+        for(i = 0; i < (int)(sizeof gHostCmds / sizeof gHostCmds[0]); i++)
+        {
+                int cmd = gHostCmds[i];
+                if(cmd == 0)
+                        continue;
+                gHostCmds[i] = 0;
+                switch(cmd - 1)
+                {
+                case HOST_CMD_TITLE:
+                        // Alt+F4 of the original - the WM_SYSKEYDOWN the
+                        // window procedure routes to Wnd_SysKey, which turns
+                        // it into the PostMessage(WM_CLOSE) ("80 69") that
+                        // Wnd_CloseRequest hands the script as event 2 to
+                        // decide: on Sakuranouta that is the return to its
+                        // own title menu.  A plain F4 (flags 0) is only an
+                        // event-3 key the script never reads - the
+                        // F5/F6 lesson applies here the same.
+                        OpenBGI_Key(o, 0x73, 1, OPENBGI_KEY_SYSTEM);
+                        OpenBGI_Key(o, 0x73, 0, OPENBGI_KEY_SYSTEM);
+                        break;
+                case HOST_CMD_QUIT:
+                        OpenBGI_Close(o);
+                        break;
+                case HOST_CMD_ESCAPE:
+                        // The M3 sheet's «Закрыть» row - the swipe-right's
+                        // equal, both halves of the PC's own overlay-cancel.
+                        // VK_ESCAPE first: the engine's own boxes answer it
+                        // as their cancel button (Ui_Key's escButton), the
+                        // script queues and ignores it.  Then the
+                        // rightward drag the finger makes - press, moves,
+                        // release across the picture's middle - because the
+                        // Sakuranouta script closes its own backlog only on
+                        // that drag: the same event stream the player's own
+                        // swipe feeds it, nothing it cannot already do.
+                        OpenBGI_Key(o, 0x1B, 1, 0);
+                        OpenBGI_Key(o, 0x1B, 0, 0);
+                        OpenBGI_Pointer(o, 400, 360);
+                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 1, 400, 360, 0);
+                        OpenBGI_Pointer(o, 620, 360);
+                        OpenBGI_Pointer(o, 840, 360);
+                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 0, 840, 360, 0);
+                        break;
+                case HOST_CMD_TAP:
+                {
+                        // one tap on the game's own quick-menu button: the
+                        // same move-press-release the player's finger makes
+                        // (the move first, the way a real click carries the
+                        // pointer to the button before the press)
+                        int x = gHostCmdX[i], y = gHostCmdY[i];
+                        OpenBGI_Pointer(o, x, y);
+                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 1, x, y, 0);
+                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 0, x, y, 0);
+                        break;
+                }
+                default:
+                        break;
+                }
+        }
+        HostSetAudioPaused(audio, gHostAudioPaused);
+}
 
 // ---- the log ------------------------------------------------------------------------------------
 
@@ -930,6 +1116,65 @@ static int VkOf(SDL_Keycode key)
 
 // ---- the host -----------------------------------------------------------------------------------
 
+/* The library's title probe (the Java GameLibrary calls it through the
+ * glue's JNI): the engine's own detection without starting the game -
+ * the boot program and sysprg.arc of `dir` weighed against the built-in
+ * games table (detect.h), the matched entry's launcher name (the entry
+ * name, else its product; a product the table does not know, which the
+ * boot program still carries, is the tile's name too - better than the
+ * folder's).  A probe of its own engine instance on the caller's thread:
+ * never while a run is up (gHostAlive), the globals are that run's then.
+ * The reading goes through the host's native-path callbacks only - the
+ * files layer's gGameDir state stays the last run's, untouched.  Returns
+ * 0 with the name in `out` ("" when nothing matched), -1 bad arguments,
+ * -2 a run is active, -3 no engine (out of memory). */
+int OBGIHost_ProbeTitle(const char* dir, char* out, size_t outn)
+{
+        OpenBGI_Host_t host;
+        OpenBGI_t* o;
+        DetectSet_t s;
+        DetectResult_t r;
+        EngineGame_t g;
+        int found = 0;
+        if(out && outn)
+                out[0] = 0;
+        if(!dir || !dir[0] || !out || outn < 8)
+                return -1;
+        if(gHostAlive)
+                return -2;
+        memset(&host, 0, sizeof host);
+        host.size = sizeof host;
+        host.api = OPENBGI_API_VERSION;
+        host.ticksMs = TicksMs;
+        host.perfNs = PerfNs;
+        host.localTime = LocalTime;
+        host.files = &kFiles; /* the native-path readers the detection
+                               * walks (Host_NativeList, Host_ReadNativeFile,
+                               * ArcRead_OpenNative); gGameDir is not read */
+        o = OpenBGI_New(&host);
+        if(!o)
+                return -3;
+        Engine_ResetGames(o); /* the built-in table, Sakuranouta included */
+        DetectSet_Init(&s);
+        DetectSet_LoadDirectory(o, &s, dir);
+        if(s.count > 0 && Detect_Game(o, &s, NULL, NULL, &r) != DETECT_NONE)
+        {
+                const char* name = NULL;
+                if(r.entry >= 0 && Engine_GameAt(o, r.entry, &g))
+                        name = g.name ? g.name : g.product; /* what the launcher shows */
+                else
+                        name = r.product; /* a product the table does not know */
+                if(name && name[0])
+                {
+                        snprintf(out, outn, "%s", name);
+                        found = 1;
+                }
+        }
+        DetectSet_Free(&s);
+        OpenBGI_Delete(o);
+        return found ? 0 : 1;
+}
+
 int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn on_message)
 {
         OpenBGI_Host_t host;
@@ -1102,7 +1347,7 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                 if(audio)
                 {
                         OpenBGI_SetAudioLead(o, 60);
-                        SDL_PauseAudioDevice(audio, 0);
+                        SDL_PauseAudioDevice(audio, gHostAudioPaused ? 1 : 0);
                         Log("audio device up (%d Hz, %d channels)", have.freq, have.channels);
                 }
                 else
@@ -1110,11 +1355,13 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
         }
 
         f.size = sizeof f;
+        gHostAlive = 1;
         while(rc == OPENBGI_RUNNING)
         {
                 int wait;
 
                 AnswerRequests(o);
+                DrainCommands(o, audio);
                 rc = OpenBGI_RunFrame(o, &f);
                 if(rc != OPENBGI_RUNNING)
                         break;
@@ -1124,14 +1371,14 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                  * rectangles are a later refinement). */
                 if(f.pixels && presenter && f.width > 0 && f.height > 0)
                 {
-				if(!picture || f.width != pictureW || f.height != pictureH || f.bpp != pictureBpp)
-				{
-					/* PM_RGB32's memory is B,G,R,X - the format whose
-					 * memory is that is XRGB8888 (SDL's "8888" names
-					 * spell the pixel's VALUE, not its bytes: BGRX8888
-					 * would read the frame's B as the ignored X and the
-					 * X as blue - a yellow-green cast on everything). */
-					Uint32 format = f.bpp == 16 ? SDL_PIXELFORMAT_RGB555 : SDL_PIXELFORMAT_XRGB8888;
+                                if(!picture || f.width != pictureW || f.height != pictureH || f.bpp != pictureBpp)
+                                {
+                                        /* PM_RGB32's memory is B,G,R,X - the format whose
+                                         * memory is that is XRGB8888 (SDL's "8888" names
+                                         * spell the pixel's VALUE, not its bytes: BGRX8888
+                                         * would read the frame's B as the ignored X and the
+                                         * X as blue - a yellow-green cast on everything). */
+                                        Uint32 format = f.bpp == 16 ? SDL_PIXELFORMAT_RGB555 : SDL_PIXELFORMAT_XRGB8888;
                                 if(picture)
                                         SDL_DestroyTexture(picture);
                                 picture = SDL_CreateTexture(presenter, format, SDL_TEXTUREACCESS_STREAMING,
@@ -1254,7 +1501,9 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
 
                 /* The wait: what the frame asked, in slices of 50 ms with the
                  * mixer run between them (a box that holds the engine, a long
-                 * "80 52" sleep - the fades keep their time that way). */
+                 * "80 52" sleep - the fades keep their time that way).  A
+                 * pause that arrived meanwhile is applied on the slices' edge
+                 * (DrainCommands runs it at the next frame at the latest). */
                 wait = f.idleMs > 0 ? f.idleMs : 1;
                 while(wait > 0)
                 {
@@ -1263,6 +1512,7 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                         wait -= slice;
                         if(wait > 0)
                                 OpenBGI_RunAudio(o);
+                        HostSetAudioPaused(audio, gHostAudioPaused);
                 }
         }
 
@@ -1272,6 +1522,13 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
         Log("engine stopped, exit code %d", code);
 
         gEngine = NULL;
+        gHostAlive = 0;
+        { // a command that raced in after the loop ended is dropped
+                int i;
+                for(i = 0; i < (int)(sizeof gHostCmds / sizeof gHostCmds[0]); i++)
+                        gHostCmds[i] = 0;
+        }
+        gHostAudioPaused = 0;
         if(audio)
                 SDL_CloseAudioDevice(audio);
         OpenBGI_Delete(o);
