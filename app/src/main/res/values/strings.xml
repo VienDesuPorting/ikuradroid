@@ -66,9 +66,10 @@
     <string name="settings_section_app">Application</string>
     <string name="font_label">Game font</string>
     <string name="font_picker_title">Game font</string>
+    <string name="font_bgi_note">BGI/Ethornell titles keep their own font and do not follow this choice.</string>
     <string name="font_sample" translatable="false">悠久の物語 — Сказка かな・漢字・ABC 123</string>
     <string name="font_help_title">About the game font</string>
-    <string name="font_help_text">The engine renders text with the default.ttf file placed in the game folder. A game that ships its own font always uses it; the face picked here is installed only into games without one.\n\nDejaVu Sans covers Latin and Cyrillic but no kana or kanji — for Japanese games pick Noto Sans SC or LXGW WenKai. Both also cover Cyrillic, so fan translations keep working.\n\nThe DRS story face (Liberation Serif) is metric-matched to Times New Roman and is never replaced.\n\nApplies from the next game launch. Fonts: Noto Sans SC and LXGW WenKai under the SIL Open Font License 1.1, DejaVu Sans under its free Bitstream license (license texts are bundled with the app).</string>
+    <string name="font_help_text">The engine renders text with the default.ttf file placed in the game folder. A game that ships its own font always uses it; the face picked here is installed only into games without one.\n\nDejaVu Sans covers Latin and Cyrillic but no kana or kanji — for Japanese games pick Noto Sans SC or LXGW WenKai. Both also cover Cyrillic, so fan translations keep working.\n\nThe DRS story face (Liberation Serif) is metric-matched to Times New Roman and is never replaced.\n\nBGI/Ethornell titles keep their own font untouched: their localized repacks ship a custom face their scripts were tuned against, so the launcher-installed face does not apply there.\n\nApplies from the next game launch. Fonts: Noto Sans SC and LXGW WenKai under the SIL Open Font License 1.1, DejaVu Sans under its free Bitstream license (license texts are bundled with the app).</string>
     <string name="theme_label">App theme</string>
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>

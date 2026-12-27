@@ -226,6 +226,13 @@ public class MainActivity extends AppCompatActivity
                         return;
                 }
                 GameFontInstaller.ensureFont(this, game.getAbsolutePath());
+                // The recents-swipe guard: a started service in this
+                // (the default) process, so its onTaskRemoved fires when
+                // the whole task is swiped away - some OEM builds skip the
+                // activity's onDestroy then, and the ":game" process would
+                // keep playing its music. It broadcasts a quit the game
+                // activity answers; stopped again below, on the way back.
+                startService(new Intent(this, EngineShutdownService.class));
                 // The engine contract (sdl_main.c): chdir(fpath + "/" + fname),
                 // saves keep going to the app-private files root.
                 Intent intent = new Intent(this, org.libsdl.app.SDLActivity.class);
@@ -1284,6 +1291,11 @@ public class MainActivity extends AppCompatActivity
                         mPendingAfterGrant = null;
                         action.run();
                 }
+                // Back in the library: the game is over, the recents-swipe
+                // guard has nothing left to watch (a later launch starts
+                // it again). The service was left running on purpose
+                // while the task still held the game activity.
+                stopService(new Intent(this, EngineShutdownService.class));
                 rescanLibrary();
         }
 }

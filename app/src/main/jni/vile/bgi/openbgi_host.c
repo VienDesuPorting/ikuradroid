@@ -98,10 +98,32 @@ static const int kQuickMenu[][2] =            // picture pixels, 1280x720
 #define QUICK_LOAD   2
 
 static volatile int gHostAlive;               // 1 while OBGIHost_Run's loop spins
+static volatile int gHostStop;                // 1 once the run must end at the frame edge (the host's own kill)
 static volatile int gHostCmds[8];              // queued command ids (0 = empty)
 static volatile int gHostCmdX[8];              // the TAP's picture x
 static volatile int gHostCmdY[8];              // the TAP's picture y
 static volatile int gHostAudioPaused;          // 1 while the app is in the background
+
+/* The paced drag of HOST_CMD_ESCAPE: the stand showed the Sakuranouta
+ * script does not recognize a press-move-release burst that all lands
+ * inside one frame - and not only the pacing: the player's swipe reaches
+ * the game through the touch mapper (touch.c), whose POINT-mode gesture
+ * ends as wheel notches ("a swipe down: away from the player (the
+ * backlog)"), the very thing the script's backlog answers to.  The
+ * synthesized Pointer/Button stream of the first attempt bypassed the
+ * mapper entirely.  The gesture therefore runs as a touch contact
+ * through OpenBGI_Touch - DOWN, a few MOVEs, UP - one phase per frame,
+ * the way the SDL pump would deliver the player's finger; the mapper
+ * turns the vertical flick into the wheel the script closes on. */
+enum
+{
+        GEST_NULL,      // no gesture in flight
+        GEST_MOVE1,     // touch MOVE to (640,420) - the drag's first step
+        GEST_MOVE2,     // touch MOVE to (640,460)
+        GEST_MOVE3,     // touch MOVE to (640,500) - past the swipe length
+        GEST_RELEASE    // touch UP: the flick completes, the wheel comes out
+};
+static int gGesture = GEST_NULL;              // the current slice, GEST_NULL when idle
 
 int OBGIHost_IsActive(void)
 {
@@ -170,6 +192,7 @@ void OBGIHost_SetAudioPaused(int paused)
         gHostAudioPaused = paused; // a device that comes up later starts silent
 }
 
+static void StepGesture(OpenBGI_t* o);
 static void DrainCommands(OpenBGI_t* o, SDL_AudioDeviceID audio)
 {
         int i;
@@ -194,26 +217,39 @@ static void DrainCommands(OpenBGI_t* o, SDL_AudioDeviceID audio)
                         OpenBGI_Key(o, 0x73, 0, OPENBGI_KEY_SYSTEM);
                         break;
                 case HOST_CMD_QUIT:
-                        OpenBGI_Close(o);
+                        // The phone report: WM_CLOSE never ends a BGI
+                        // run cleanly here - the script answers it with
+                        // its own exit box ("Вы действительно хотите
+                        // выйти?") and the engine then sits in that box
+                        // forever (a remote answer cannot reach it), so
+                        // the app's Quit row, onDestroy's nativeSendQuit
+                        // and a dismissal from the recents list all hang
+                        // in onDestroy's join().  The host's own kill
+                        // instead: the flag ends the loop at the next
+                        // frame edge, and the shutdown is the same clean
+                        // OpenBGI_Stop path every ended run takes (the
+                        // engine's own teardown, not the script's).
+                        gHostStop = 1;
                         break;
                 case HOST_CMD_ESCAPE:
-                        // The M3 sheet's «Закрыть» row - the swipe-right's
-                        // equal, both halves of the PC's own overlay-cancel.
-                        // VK_ESCAPE first: the engine's own boxes answer it
-                        // as their cancel button (Ui_Key's escButton), the
-                        // script queues and ignores it.  Then the
-                        // rightward drag the finger makes - press, moves,
-                        // release across the picture's middle - because the
-                        // Sakuranouta script closes its own backlog only on
-                        // that drag: the same event stream the player's own
-                        // swipe feeds it, nothing it cannot already do.
+                        // The M3 sheet's «Закрыть» row - the swipe's
+                        // equal, the overlay-cancel of the game's own
+                        // screens (the backlog, the save/load sheets).
+                        // VK_ESCAPE first: the engine's own boxes answer
+                        // it as their cancel button (Ui_Key's escButton),
+                        // the script queues and ignores it.  Then
+                        // the swipe itself - as a TOUCH contact through
+                        // the engine's own touch mapper: the stand
+                        // showed the script's backlog closes on the wheel
+                        // notches the mapper makes of a vertical flick,
+                        // not on a synthesized Pointer/Button burst.  The
+                        // contact goes DOWN here and the state machine
+                        // walks MOVE..UP over the next frames - the
+                        // mapper needs a flick that takes time to see.
                         OpenBGI_Key(o, 0x1B, 1, 0);
                         OpenBGI_Key(o, 0x1B, 0, 0);
-                        OpenBGI_Pointer(o, 400, 360);
-                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 1, 400, 360, 0);
-                        OpenBGI_Pointer(o, 620, 360);
-                        OpenBGI_Pointer(o, 840, 360);
-                        OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 0, 840, 360, 0);
+                        OpenBGI_Touch(o, 0, OPENBGI_TOUCH_DOWN, 640, 240);
+                        gGesture = GEST_MOVE1;
                         break;
                 case HOST_CMD_TAP:
                 {
@@ -231,7 +267,44 @@ static void DrainCommands(OpenBGI_t* o, SDL_AudioDeviceID audio)
                         break;
                 }
         }
+        /* One slice of the in-flight drag per pass (the player's swipe
+         * arrives a frame's worth of movement at a time): the moves and
+         * the release leave on the frames after the ESCAPE pass, so the
+         * script sees a drag that takes time - the only shape it answers. */
+        StepGesture(o);
         HostSetAudioPaused(audio, gHostAudioPaused);
+}
+
+/* The swipe half of HOST_CMD_ESCAPE, paced one touch phase per frame (see
+ * the gGesture comment above): a step lands between two engine frames,
+ * the cadence a real touch event has, so the mapper sees a flick that
+ * takes time - its Up() turns the vertical way into the wheel notches
+ * the script's backlog closes on. */
+static void StepGesture(OpenBGI_t* o)
+{
+        if(gGesture == GEST_NULL)
+                return;
+        switch(gGesture)
+        {
+        case GEST_MOVE1:
+                OpenBGI_Touch(o, 0, OPENBGI_TOUCH_MOVE, 640, 300);
+                break;
+        case GEST_MOVE2:
+                OpenBGI_Touch(o, 0, OPENBGI_TOUCH_MOVE, 640, 380);
+                break;
+        case GEST_MOVE3:
+                OpenBGI_Touch(o, 0, OPENBGI_TOUCH_MOVE, 640, 460);
+                break;
+        case GEST_RELEASE:
+                OpenBGI_Touch(o, 0, OPENBGI_TOUCH_UP, 640, 460);
+                break;
+        default:
+                break;
+        }
+        if(gGesture < GEST_RELEASE)
+                gGesture++;
+        else
+                gGesture = GEST_NULL;
 }
 
 // ---- the log ------------------------------------------------------------------------------------
@@ -1356,6 +1429,7 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
 
         f.size = sizeof f;
         gHostAlive = 1;
+        gHostStop = 0;
         while(rc == OPENBGI_RUNNING)
         {
                 int wait;
@@ -1365,6 +1439,12 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                 rc = OpenBGI_RunFrame(o, &f);
                 if(rc != OPENBGI_RUNNING)
                         break;
+                if(gHostStop)
+                { // the host's own kill: end at the frame edge, the same
+                  // clean OpenBGI_Stop every ended run takes
+                        Log("host stop: the run ends at the frame edge");
+                        break;
+                }
 
                 /* The picture: a new size or pixel mode recreates the texture;
                  * anything changed uploads it whole (the frame's dirty
@@ -1433,7 +1513,12 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                                 switch(e.type)
                                 {
                                 case SDL_QUIT:
-                                        OpenBGI_Close(o);
+                                        // The host's own kill (HOST_CMD_QUIT's
+                                        // flag): the same frame-edge exit, never
+                                        // the script's exit box a WM_CLOSE sits
+                                        // in - onDestroy's join() would hang on
+                                        // it, the same way the Quit row did.
+                                        gHostStop = 1;
                                         break;
                                 case SDL_KEYDOWN:
                                 {
@@ -1465,18 +1550,77 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                                 case SDL_FINGERMOTION:
                                 case SDL_FINGERUP:
                                 {
+                                        /* The Java gesture tracker's cancel marker: a
+                                         * FINGERUP with no pressure is its synthetic
+                                         * zero-pressure UP (cancelEngineTouch of
+                                         * SDLActivity) - the finger's stream was a
+                                         * vertical swipe the tracker itself claimed
+                                         * (the menu/cancel gestures), never the
+                                         * game's.  The mapper has its own phase for
+                                         * it (OPENBGI_TOUCH_CANCEL: drop the contact,
+                                         * commit no tap), and the ONScripter pump of
+                                         * this app reads the same marker
+                                         * (ONScripter_event.cpp).  A live UP never
+                                         * carries it: SDLActivity forces a real
+                                         * pressure up to 1 on the tracker-replayed
+                                         * taps, and the SDLSurface path passes the
+                                         * device's own pressure. */
+                                        int cancel = e.type == SDL_FINGERUP
+                                                     && e.tfinger.pressure <= 0.f;
                                         float fx, fy;
-                                        int phase = e.type == SDL_FINGERDOWN ? OPENBGI_TOUCH_DOWN :
+                                        int phase = cancel ? OPENBGI_TOUCH_CANCEL :
+                                                    e.type == SDL_FINGERDOWN ? OPENBGI_TOUCH_DOWN :
                                                     e.type == SDL_FINGERMOTION ? OPENBGI_TOUCH_MOVE : OPENBGI_TOUCH_UP;
                                         if(ToFingerPixels(presenter, e.tfinger.x, e.tfinger.y, &fx, &fy))
                                         {
                                                 OpenBGI_Touch(o, (int)e.tfinger.fingerId, phase, (int)fx, (int)fy);
                                                 if(e.tfinger.fingerId == 0)
                                                 { // the primary finger is the pointer too
-                                                        if(phase == OPENBGI_TOUCH_DOWN)
-                                                                OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 1, (int)fx, (int)fy, 0);
+                                                        if(cancel)
+                                                        {
+                                                                /* nothing raw: a cancelled stream
+                                                                 * must not click anywhere.  The phone
+                                                                 * report that led here: the M3 menu
+                                                                 * swipe advanced the textbox "as
+                                                                 * with a plain tap" - the press of
+                                                                 * the live DOWN (below) woke the
+                                                                 * script's wait, and the leak's
+                                                                 * release completed it; a cancelled
+                                                                 * gesture now commits nothing. */
+                                                        }
+                                                        else if(phase == OPENBGI_TOUCH_DOWN)
+                                                        {
+                                                                /* hover only: the press waits for
+                                                                 * the lift.  The engine's waits
+                                                                 * wake on WM_LBUTTONDOWN
+                                                                 * (window.c, Wnd_MouseButton), so
+                                                                 * a press the moment the finger
+                                                                 * lands is a text advance every
+                                                                 * vertical swipe would make on its
+                                                                 * way to the menu - the stand
+                                                                 * reproduced exactly that on the
+                                                                 * live textbox.  The pointer alone
+                                                                 * lights the hover states, and the
+                                                                 * tap completes below, at the lift. */
+                                                                OpenBGI_Pointer(o, (int)fx, (int)fy);
+                                                        }
                                                         else if(phase == OPENBGI_TOUCH_UP)
+                                                        {
+                                                                /* the tap commits at the lift: the
+                                                                 * PC's press and release at the
+                                                                 * finger, the same move-press-release
+                                                                 * the quick menu's HOST_CMD_TAP
+                                                                 * makes (the rows, proven on
+                                                                 * this game's own buttons).  A tap
+                                                                 * over the map still clicks once:
+                                                                 * the mapper's paced tap lands while
+                                                                 * the page the press woke is still
+                                                                 * printing, the way the two streams
+                                                                 * already overlap on a live tap. */
+                                                                OpenBGI_Pointer(o, (int)fx, (int)fy);
+                                                                OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 1, (int)fx, (int)fy, 0);
                                                                 OpenBGI_Button(o, OPENBGI_BUTTON_LEFT, 0, (int)fx, (int)fy, 0);
+                                                        }
                                                         else
                                                                 OpenBGI_Pointer(o, (int)fx, (int)fy);
                                                 }
@@ -1503,7 +1647,12 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                  * mixer run between them (a box that holds the engine, a long
                  * "80 52" sleep - the fades keep their time that way).  A
                  * pause that arrived meanwhile is applied on the slices' edge
-                 * (DrainCommands runs it at the next frame at the latest). */
+                 * (DrainCommands runs it at the next frame at the latest).
+                 * A paced drag steps here too: a screen the script holds
+                 * idle (the open backlog) asks for a long idle, and the
+                 * gesture's slices must not wait for a frame the held
+                 * screen never produces - the player's real swipe does not
+                 * pause with the screen either. */
                 wait = f.idleMs > 0 ? f.idleMs : 1;
                 while(wait > 0)
                 {
@@ -1513,7 +1662,12 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                         if(wait > 0)
                                 OpenBGI_RunAudio(o);
                         HostSetAudioPaused(audio, gHostAudioPaused);
+                        StepGesture(o);
+                        if(gHostStop)
+                                break; // the host's kill cuts a long idle short
                 }
+                if(gHostStop)
+                        break;
         }
 
         AnswerRequests(o); // what an ended run still asks
@@ -1528,6 +1682,8 @@ int OBGIHost_Run(const char* game_dir, const char* log_path, OBGIHost_MessageFn 
                 for(i = 0; i < (int)(sizeof gHostCmds / sizeof gHostCmds[0]); i++)
                         gHostCmds[i] = 0;
         }
+        gHostStop = 0;
+        gGesture = GEST_NULL; // a drag the run's end cut short is gone with it
         gHostAudioPaused = 0;
         if(audio)
                 SDL_CloseAudioDevice(audio);

@@ -94,6 +94,17 @@
             android:configChanges="orientation|keyboardHidden|screenSize">
         </activity>
 
+        <!-- The recents-swipe shutdown relay: a started service in the
+             default process whose onTaskRemoved fires when the user
+             closes the app from the recents list (some OEM builds run
+             neither onDestroy nor killProcess in that moment - the
+             ":game" process then keeps playing its music). It sends an
+             in-app broadcast the game activity answers with the same
+             clean quit the Quit row uses, and stops itself. -->
+        <service android:name=".EngineShutdownService"
+            android:stopWithTask="false"
+            android:exported="false" />
+
     </application>
 
     <!-- OpenGL ES 2.0 -->

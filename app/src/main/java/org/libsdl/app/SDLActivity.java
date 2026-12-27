@@ -5,10 +5,12 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.UiModeManager;
 import android.content.ClipboardManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -422,6 +424,17 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             Log.v(TAG, "modify thread properties failed " + e.toString());
         }
 
+        // The recents-swipe shutdown listener: EngineShutdownService's
+        // onTaskRemoved (the default process) sends ACTION_QUIT_ENGINE
+        // when the user closes the app from the recents list - some OEM
+        // builds skip the activity's onDestroy then, and the ":game"
+        // process would keep playing its music with the game still
+        // running underneath. It stays registered for the activity's
+        // whole lifetime (a stopped activity must still hear it: the
+        // recents swipe arrives *after* onStop, exactly the moment it
+        // is needed); onDestroy takes it down.
+        registerRecentsShutdownReceiver();
+
         // Load shared libraries
         String errorMsgBrokenLib = "";
         try {
@@ -753,6 +766,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             hideSettingsStubNotice();
             mGameMenuSheet = null;
         });
+        // A scroll inside the sheet must never double as the sheet's own
+        // hide-drag: the phone report - the list scrolled to its end, one
+        // more swipe down (the finger not held) and the sheet dismissed
+        // itself, because a hideable BottomSheetDialog treats any downward
+        // swipe over it as the drag-out, wherever it starts.  The sheet
+        // stops being hideable: it closes the M3 way instead - the scrim
+        // tap or the BACK key - never an accidental fling at the bottom
+        // of the row list.
+        sheet.getBehavior().setHideable(false);
         mGameMenuSheet = sheet;
         sheet.setContentView(root);
         sheet.show();
@@ -777,16 +799,70 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // semaphore - the UI thread hangs and the library screen
         // comes up deaf to touches.
         if (isBgiActive()) {
-            // OpenBGI: WM_CLOSE through the host's queue first, so the
-            // engine tears down on its own thread (OBGIHost_Run returns
-            // and the shutdown is the same clean path a PC window's close
-            // box takes). The plain nativeSendQuit is the fallback for
-            // an old .so without the queue.
+            // OpenBGI: the host's own kill through the command queue -
+            // the run ends at the next frame edge and the teardown is
+            // OpenBGI_Stop's clean path (never a WM_CLOSE: the script
+            // answers that with its own exit box and the engine then
+            // sits in it forever, hanging onDestroy's join()). The
+            // plain nativeSendQuit is the fallback for an old .so
+            // without the queue (which itself is SDL_QUIT - the same
+            // host kill now).
             if (nativeBgiCommand(1 /* QUIT */)) {
                 return;
             }
         }
         nativeSendQuit();
+    }
+
+    /** The recents-swipe shutdown listener (EngineShutdownService's
+     *  broadcast). Registered for the activity's whole lifetime: the
+     *  recents swipe arrives after onStop, so a stop-scoped listener
+     *  would be gone exactly when the broadcast needs it. A live game
+     *  answers it with onDestroy's own wake pattern (QUIT, then the
+     *  resume signal for the engines that sleep on the semaphore);
+     *  onDestroy takes it down. */
+    private BroadcastReceiver mRecentsShutdownReceiver;
+
+    private void registerRecentsShutdownReceiver() {
+        if (mRecentsShutdownReceiver != null) {
+            return;
+        }
+        mRecentsShutdownReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (su.viende.ikuradroid.EngineShutdownService.ACTION_QUIT_ENGINE
+                                .equals(intent.getAction())) {
+                    Log.v(TAG, "recents shutdown: quitting the engine");
+                    // A paused pump sleeps on Android_ResumeSem and never
+                    // looks at the event queue, so a QUIT alone cannot wake
+                    // it (onDestroy's own wake pattern: QUIT first, then
+                    // the resume signal). BGI runs a non-blocking pump, so
+                    // its QUIT is picked up between two frames on its own.
+                    nativeSendQuit();
+                    nativeResume();
+                    finish();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(
+                        su.viende.ikuradroid.EngineShutdownService.ACTION_QUIT_ENGINE);
+        if (Build.VERSION.SDK_INT >= 33 /* Android 13 (T) */) {
+            registerReceiver(mRecentsShutdownReceiver, filter,
+                            RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(mRecentsShutdownReceiver, filter);
+        }
+    }
+
+    private void unregisterRecentsShutdownReceiver() {
+        if (mRecentsShutdownReceiver != null) {
+            try {
+                unregisterReceiver(mRecentsShutdownReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // a race with the system's own unregister on destroy
+            }
+            mRecentsShutdownReceiver = null;
+        }
     }
 
     /** Shares the launcher's log of the current run (the file the
@@ -1415,6 +1491,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     @Override
     protected void onDestroy() {
         Log.v(TAG, "onDestroy()");
+
+        // The recents-swipe listener has served its window (the broadcast
+        // answers a live activity; a destroying one ends the run itself).
+        unregisterRecentsShutdownReceiver();
 
         // A live bottom sheet would leak its window across the finish
         // (engine-initiated exits can land here while the menu shows)

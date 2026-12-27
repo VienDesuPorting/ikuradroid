@@ -64,8 +64,19 @@ public final class GameFontInstaller {
         if (!dir.isDirectory())
             return;
         try {
-            if ("NScripter".equals(GameLibrary.detectEngine(dir))) {
+            String engine = GameLibrary.detectEngine(dir);
+            if ("NScripter".equals(engine)) {
                 ensureOnsFont(context, dir);
+                return;
+            }
+            if ("BGI/Ethornell".equals(engine)) {
+                // A BGI folder's default.ttf is the shift-codec face the
+                // localized repack's own scripts were tuned against (the
+                // Sakura no Uta RU face, yasu.ttf's sibling): replacing it
+                // with a launcher face breaks the rendering the game was
+                // authored for, so nothing is installed or removed here.
+                // The host serves its fonts through OpenBGI_Host_t.fontFiles
+                // (the folder's default.ttf), the engine's own channel.
                 return;
             }
             // DRS story face: our own asset, installed whenever missing

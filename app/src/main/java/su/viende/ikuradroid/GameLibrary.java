@@ -98,9 +98,9 @@ public final class GameLibrary {
             "NScripter",                            // NScripter: legacy encrypted script
             "NScripter",                            // ONScripter: plain-text script
             "NScripter",                            // ONScripter: plain-text script (split pages)
-            "OpenBGI",                              // OpenBGI (Ethornell): loose .arc volumes, the unpacked localization layout
-            "OpenBGI",                              // OpenBGI (Ethornell): fully extracted data set, disk-fallback layout
-            "OpenBGI",                              // OpenBGI (Ethornell): packed data.xp container (retail), runtime embedded, dispatched per folder
+            "BGI/Ethornell",                       // OpenBGI (Ethornell) runtime: loose .arc volumes, the unpacked localization layout
+            "BGI/Ethornell",                       // OpenBGI (Ethornell) runtime: fully extracted data set, disk-fallback layout
+            "BGI/Ethornell",                       // OpenBGI (Ethornell) runtime: packed data.xp container (retail), dispatched per folder
     };
 
     private static final String PREFS_FILE = "library";
@@ -740,7 +740,7 @@ public final class GameLibrary {
         if ("NScripter".equals(engine)) {
             return probeNscrTitle(dir);
         }
-        if ("OpenBGI".equals(engine)) {
+        if ("BGI/Ethornell".equals(engine)) {
             return probeBgiTitle(dir);
         }
         return null;

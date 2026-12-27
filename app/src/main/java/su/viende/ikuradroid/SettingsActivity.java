@@ -356,6 +356,15 @@ public class SettingsActivity extends AppCompatActivity {
                 @Override
                 public void onClick(View v) {
                     AppSettings.setFont(SettingsActivity.this, id);
+                    // The BGI/Ethornell exception travels with the pick
+                    // itself: the choice takes effect for every engine
+                    // but that one (a BGI folder's own font is the face
+                    // its localized scripts were tuned against),
+                    // so the tap answers with a notice instead of a
+                    // silent no-op the user cannot explain.
+                    Toast.makeText(SettingsActivity.this,
+                                    R.string.font_bgi_note,
+                                    Toast.LENGTH_LONG).show();
                     if (holder[0] != null) {
                         holder[0].dismiss();
                     }

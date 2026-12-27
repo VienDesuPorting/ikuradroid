@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Content view of the in-game menu bottom sheet (SDLActivity).
      Rows are added programmatically from sheet_ingame_item.xml; the
-     sheet supplies its own M3 rounded corners and scrim. -->
+     sheet supplies its own M3 rounded corners and scrim. The rows live
+     in a ScrollView: a BGI title's sheet carries eight rows and in
+     landscape the screen is too short for the whole list - without the
+     scroll the Quit row ends below the fold, unreachable. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -19,11 +22,19 @@
         android:textAppearance="?attr/textAppearanceTitleMedium"
         android:textColor="?attr/colorOnSurface" />
 
-    <LinearLayout
-        android:id="@+id/ingame_items"
+    <ScrollView
+        android:id="@+id/ingame_scroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="16dp" />
+        android:overScrollMode="ifContentScrolls">
+
+        <LinearLayout
+            android:id="@+id/ingame_items"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="16dp" />
+
+    </ScrollView>
 
 </LinearLayout>

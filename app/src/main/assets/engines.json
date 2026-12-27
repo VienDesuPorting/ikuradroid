@@ -80,6 +80,13 @@
         { "name": "Umineko no Naku Koro ni Hane", "tested": true, "status": "playable" },
         { "name": "Umineko no Naku Koro ni Tsubasa", "tested": true, "status": "playable" }
       ]
+    },
+    {
+      "name": "BGI/Ethornell",
+      "tested": true,
+      "titles": [
+        { "name": "Sakura no Uta (RU repack)", "tested": true, "status": "playable" }
+      ]
     }
   ]
 }
