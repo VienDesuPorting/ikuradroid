@@ -53,7 +53,7 @@
     <string name="scaling_filter_bicubic">Bicubic (experimental)</string>
     <string name="scaling_filter_xbrz">xBRZ (experimental)</string>
     <string name="scaling_filter_help_title">About the scaling filter</string>
-    <string name="scaling_filter_help_text">The filter decides how the small game picture is stretched to the screen.\n\n• Linear — the engine default: fast, but the picture looks slightly blurry up close.\n• Bicubic — a GPU filter (Catmull-Rom): visibly sharper art and backgrounds at no extra CPU cost. Recommended.\n• xBRZ — for pixel art: keeps pixel edges crisp, but runs on the CPU and can drop smoothness on weaker devices.\n\nThe choice applies from the next game launch.</string>
+    <string name="scaling_filter_help_text">The filter decides how the small game picture is scaled to fit the screen. The aspect ratio is always preserved, so the filter only affects the sharpness of the picture.\n\n• Linear — the engine default: fast, but the picture looks slightly blurry up close.\n• Bicubic — a GPU filter (Catmull-Rom): visibly sharper art and backgrounds at no extra CPU cost. Recommended.\n• xBRZ — for pixel art: keeps pixel edges crisp, but runs on the CPU and can drop smoothness on weaker devices.\n\nThe choice applies from the next game launch.</string>
     <string name="settings_apply_hint">Changes take effect the next time a game starts</string>
 
     <!-- Settings screen -->
