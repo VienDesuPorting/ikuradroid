@@ -641,7 +641,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     /** True while an OpenBGI title owns the engine thread (the embedded
      *  host of bgi/openbgi_host.c). Shapes the M3 sheet for BGI: Title
      *  goes through the host's command queue (the PC's F4 = WM_CLOSE),
-     *  Save/Load/Log tap the game's own quick-menu buttons (the tap
+     *  Save/Load/Log tap the game's own quick-menu buttons (the §128
      *  way - the Sakuranouta script binds no PC hotkey, its button row
      *  is the one input it listens to), and a Close-overlay row sends
      *  the ESC the PC's overlays answer to. Old .so builds without the
@@ -732,13 +732,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                             bgiMenuKey(KeyEvent.KEYCODE_ESCAPE);
                         }
                     });
-        }
-        if (!bgiActive) {
-            // The BGI runtime's own log of the run, for every engine
-            // alike: the launcher's last-run.log tail through the system
-            // share sheet, exactly as the settings screen shares it.
-            addMenuRow(sheet, items, R.drawable.ic_ingame_log, R.string.menu_log, 0, true,
-                    () -> shareLastRunLog());
         }
         addMenuRow(sheet, items, R.drawable.ic_ingame_skip, R.string.menu_skip,
                 skip ? R.string.skip_on : R.string.skip_off, true,
@@ -1058,7 +1051,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // OpenBGI titles keep their saves as BGInnnn.cad in the game
         // folder and drive their own save/load screens from the script:
         // the Java slot dialog cannot serve them, and the PC's F6/F5
-        // hotkeys are not bound by the Sakuranouta script - what
+        // hotkeys are not bound by the Sakuranouta script (§128) - what
         // opens the screens on the PC is the quick menu's own buttons,
         // so the tap the host queues is the one input the script
         // answers (an old .so without the hook keeps the key fallback).
@@ -1884,7 +1877,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     // overlays) - false when the .so is too old to have the queue, the
     // caller then falls back to key synthesis.  nativeBgiQuickMenu taps
     // the game's own quick-menu button (0 log, 1 save, 2 load) - the
-    // quick-menu tap way - the only input the Sakuranouta script listens to.  The
+    // §128 way, the only input the Sakuranouta script listens to.  The
     // audio pause carries the app's background state over to the host's
     // own sound device.
     public static native boolean nativeIsBgiActive();

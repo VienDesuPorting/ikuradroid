@@ -15,8 +15,6 @@
     <string name="menu_save">Сохранить</string>
     <string name="menu_load">Загрузить</string>
     <string name="menu_history">История</string>
-    <!-- Строка меню OpenBGI-тайтлов: делится логом текущего запуска -->
-    <string name="menu_log">Лог</string>
     <!-- Строка меню OpenBGI: «отмена» оверлея (закрывает бэклог игры,
          экран сохранений и боксы — эквивалент свайпа вправо) -->
     <string name="menu_close_overlay">Закрыть</string>
