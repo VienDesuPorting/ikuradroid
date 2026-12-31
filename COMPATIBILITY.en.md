@@ -38,7 +38,7 @@ Titles are kept in sync with `app/src/main/assets/engines.json` and appear on th
 | Princess Waltz | launches | per [issue #1](https://github.com/VienDesuPorting/ikuradroid/issues/1) it works fully. However, it has not been verified by the developer. |
 | Starry Sky | not tested | |
 | Yume Miru Kusuri | not tested | |
-| Little My Maid | runnable | effect transitions between scenes do not work and the in-game Status button is not implemented |
+| Little My Maid | runnable | transition effects between scenes do not work and the in-game Status button is not implemented |
 
 ## Crowd
 

@@ -38,7 +38,7 @@ English version: [COMPATIBILITY.en.md](COMPATIBILITY.en.md)
 | Princess Waltz | запускается | согласно [issue #1](https://github.com/VienDesuPorting/ikuradroid/issues/1), работает полностью. Однако разработчиком не проверялось. |
 | Starry Sky | не проверен | |
 | Yume Miru Kusuri | не проверен | |
-| Little My Maid | играбельна | не работает переход эффектов между сценами и не реализована кнопка «Статус» в игре |
+| Little My Maid | играбельна | не работает эффект переходов между сценами и не реализована кнопка «Статус» в игре |
 
 ## Crowd
 
