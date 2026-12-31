@@ -85,7 +85,8 @@
       "name": "BGI/Ethornell",
       "tested": true,
       "titles": [
-        { "name": "Sakura no Uta (RU repack)", "tested": true, "status": "playable" }
+        { "name": "Sakura no Uta (RU repack)", "tested": true, "status": "playable" },
+        { "name": "KIRA KIRA", "tested": true, "status": "launches" }
       ]
     }
   ]

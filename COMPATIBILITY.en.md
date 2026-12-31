@@ -88,6 +88,13 @@ Titles are kept in sync with `app/src/main/assets/engines.json` and appear on th
 | Umineko no Naku Koro ni Hane | playable | |
 | Umineko no Naku Koro ni Tsubasa | playable | |
 
+## BGI/Ethornell
+
+| Title | Status | Notes |
+| --- | --- | --- |
+| Sakura no Uta (RU repack) | playable | |
+| KIRA KIRA | launches | the release with the Russian patch: Cyrillic rendering issues, to be fixed in a future version |
+
 ---
 
 [← Back to README.en.md](README.en.md)

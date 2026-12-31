@@ -88,6 +88,13 @@ English version: [COMPATIBILITY.en.md](COMPATIBILITY.en.md)
 | Umineko no Naku Koro ni Hane | проходима | |
 | Umineko no Naku Koro ni Tsubasa | проходима | |
 
+## BGI/Ethornell
+
+| Тайтл | Статус | Примечание |
+| --- | --- | --- |
+| Sakura no Uta (RU repack) | проходима | |
+| KIRA KIRA | запускается | релиз с русским патчем: проблемы с отображением кириллицы, будет исправлено в будущей версии |
+
 ---
 
 [← Вернуться к README](README.md)

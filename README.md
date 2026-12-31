@@ -1,6 +1,6 @@
 # IkuraDroid
 
-**IkuraDroid** — Android-плеер визуальных новелл с двумя линиями движков: старые тайтлы JAST USA / G-Collections на движках **Ikura GDL** и **Will** (*Crescendo*, *Heart de Roommate*, *Critical Point* и другие) и русские фан-переводы NScripter-новелл на встроенном форке **ONScripter** с поддержкой кодировки **CP1251**.
+**IkuraDroid** — Android-плеер визуальных новелл с тремя линиями движков: старые тайтлы JAST USA / G-Collections на движках **Ikura GDL** и **Will** (*Crescendo*, *Heart de Roommate*, *Critical Point* и другие), русские фан-переводы NScripter-новелл на встроенном форке **ONScripter** с поддержкой кодировки **CP1251** и тайтлы **BGI (Ethornell)** — «Sakura no Uta» с русским переводом (репак) — на встроенном открытом ядре **OpenBGI**.
 
 Проект вырос из заброшенного Android-порта 2016 года движка **ViLE (Visual Library Engine)**. Сам ViLE умел работать не только с Ikura GDL, но и с Will, Crowd, C-Ware, JAST, Windy и T-Love. Сейчас основная цель — довести до ума старые игры и постепенно вернуть поддержку остальных движков.
 
@@ -16,7 +16,7 @@ English version: [README.en.md](README.en.md)
 
 Таблица совместимости игр выросла и переехала в отдельный документ:
 
-[![Совместимость](https://img.shields.io/badge/Совместимость-11_из_33_проходимы-3DDC84?style=for-the-badge&logo=android&logoColor=white)](COMPATIBILITY.md)
+[![Совместимость](https://img.shields.io/badge/Совместимость-12_из_35_проходимы-3DDC84?style=for-the-badge&logo=android&logoColor=white)](COMPATIBILITY.md)
 
 ## Запуск
 
@@ -31,7 +31,7 @@ English version: [README.en.md](README.en.md)
        └── ...файлы игры...
    ```
 
-   Для Ikura GDL обычно нужны `GGD` / `ISF` и `*.suf`, для Will — архивы вроде `Rio.arc` и `Chip.arc`, для NScripter — `nscript.dat`/`pscript.dat` (или текстовый `0.txt`) и, у русских переводов, `default.ttf`.
+   Для Ikura GDL обычно нужны `GGD` / `ISF` и `*.suf`, для Will — архивы вроде `Rio.arc` и `Chip.arc`, для NScripter — `nscript.dat`/`pscript.dat` (или текстовый `0.txt`) и, у русских переводов, `default.ttf`; для BGI (Ethornell) — файлы PC-релиза как есть, русский репак «Sakura no Uta» распознаётся сам.
 
    Русификаторы бывают устроены как оверлей: перевод лежит рядом с игрой в отдельной папке со своим `nscript.dat`, `arc.nsa` и шрифтом. Такой патч не нужно ни с чем сливать — движок поддерживает папку `patch/` (наследие ONScripter): файлы в `patch/arc.nsa` перекрывают одноимённые файлы корневого `arc.nsa`, а скрипт и шрифт кладутся в корень игры. Umineko no Naku Koro ni с русификатором Honyaku-Subs, например, собирается так:
 
@@ -91,7 +91,6 @@ Desktop-сборка ядра для Linux (`vile-pc`) — в [`pc/`](pc/README.
 ## Планы
 
 - десктопные сборки ядра для Linux и Windows;
-- форк и встраивание [OpenBGI](https://github.com/Cytlan/openbgi) — открытой реализации движка **BGI** (Ethornell);
 - проверка остальных тайтлов на реальных устройствах;
 - дальнейшая доработка модулей Will и других движков.
 
@@ -99,7 +98,7 @@ Desktop-сборка ядра для Linux (`vile-pc`) — в [`pc/`](pc/README.
 
 - **ViLE (2010–2012)** — десктопный интерпретатор команды ViLE Team, ведущий разработчик — BaSF. Разработка прекратилась в 2012 году, исходный проект доступен на SourceForge.
 - **Vile (2015–2016)** — Android-порт ViLE 0.4.13, версии 0.5–0.54. Порт публиковался в VK-паблике «Визуальные новеллы для Android», после чего проект был заброшен, а исходники пропали. Этот паблик и Telegram-канал «Визуальные новеллы для Android» команды VienDesu! Porting Team — разные проекты.
-- **IkuraDroid (2026)** — исходники Android-порта были подняты из архива, сохранённого в 2024 году. С тех пор обновлены тулчейн и зависимости, библиотеки пересобраны под AArch64, а лаунчер переведён на Material 3. Ядро движка тоже пережило масштабную переработку: скиновые текстовые окна с именами говорящих, воспроизведение MPEG-1 видео и CD-DA, новая система сохранений и библиотека с обложками. Для русских фан-переводов встроен форк ONScripter с поддержкой CP1251. Разработку продолжает VienDesu! Porting Team.
+- **IkuraDroid (2026)** — исходники Android-порта были подняты из архива, сохранённого в 2024 году. С тех пор обновлены тулчейн и зависимости, библиотеки пересобраны под AArch64, а лаунчер переведён на Material 3. Ядро движка тоже пережило масштабную переработку: скиновые текстовые окна с именами говорящих, воспроизведение MPEG-1 видео и CD-DA, новая система сохранений и библиотека с обложками. Для русских фан-переводов встроен форк ONScripter с поддержкой CP1251, для тайтлов BGI (Ethornell) — открытое ядро OpenBGI. Разработку продолжает VienDesu! Porting Team.
 
 Каталоги и файлы ядра (`jni/vile/`, `vile.cpp`) пока сохраняют старые имена ViLE. Так проще сверять код с апстримом на SourceForge и не ломать историческую структуру проекта.
 
@@ -110,6 +109,7 @@ Desktop-сборка ядра для Linux (`vile-pc`) — в [`pc/`](pc/README.
 - **VienDesu! Porting Team** — текущая разработка IkuraDroid
 - SDL 2.30.12, SDL_gfx / SDL_image / SDL_mixer / SDL_ttf, libmikmod, SMPEG2, libwebp, HQ2x (MaxSt), utf8cpp
 - **ogapee** — ONScripter (GPLv2); форк с поддержкой CP1251 ведётся в составе IkuraDroid — [nscr/README.md](app/src/main/jni/vile/nscr/README.md)
+- **Cytlan** — OpenBGI (GPLv2), открытое ядро движка BGI (Ethornell); форк ведётся в составе IkuraDroid
 - движок Will перенесён из [VNMV](https://github.com/soywiz-archive/vnvm) с разрешения автора
 
 ## Ссылки
