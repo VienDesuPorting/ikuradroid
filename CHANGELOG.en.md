@@ -2,7 +2,19 @@
 
 English translation of the Russian changelog ([CHANGELOG.md](CHANGELOG.md)), which remains the authoritative version. The history of the old 2015–2016 Android port lives in the README and the archived VK thread.
 
-All releases older than 2.5.0 have been removed from GitHub Releases: after the rework that went into 2.5.0, the old builds are obsolete and no longer make sense. The current version is 2.6.2.
+All releases older than 2.5.0 have been removed from GitHub Releases: after the rework that went into 2.5.0, the old builds are obsolete and no longer make sense. The current version is 2.6.4.
+
+## 2.6.4 — 2026-12-31
+
+- BGI/Ethornell: the BGI engine is built in, on the public OpenBGI core. Sakura no Uta with the Russian translation (the repack) launches and plays through. The repack is recognized automatically, down to its rebuilt ipl._bp: the needed options apply themselves, with no openbgi.json. The picture renders in the right colors, and the engine appears on the Engines screen.
+- BGI/Ethornell: BGI titles get an in-game menu: the Save/Load/Backlog/Skip/Exit sheet. The sheet scrolls, its rows press the script's own buttons, Close closes the backlog and the screens, and Exit ends the game at once. The menu no longer dismisses on a stray swipe — it closes only by its top part, and the menu-summoning swipe no longer advances the text. The save screen no longer crashes the engine, closing the app from the recents list no longer leaves the music playing in the background, and the engine's own boxes land in the launcher's shared log. The library tile takes the title's name from the game's own files — so the cover is found. Changing the font does not apply to BGI titles: the repack's font is part of its encoding; the app warns with a toast, and the font help has gained a note.
+- Audio: the music crackle in the novels is gone — the music plays smoothly, without stray clicks. Long listening sessions drain the battery less now, and the crackle note has left the README's known bugs.
+- NScripter: the menu_waveon/menu_waveoff script commands are now supported — the menu volumes behave as on PC: waveoff mutes everything until the next waveon, and the channel volumes persist. Fixed a scenario crash on a text color.
+- Ikura: work on Snow Sakura has begun. The title launches, but a playthrough has not been verified yet.
+- Will: in Little My Maid the eye and lip animations work now — the lip animation runs together with the voice acting and stops together with it; the intro can be skipped only after its first viewing, as in the PC original; the points system works, shaping the player's actions as in the PC original. For titles on the Will engine, the sound effects on a held button (the emulation of the PC's mouse hover) and the menu button's click sound work correctly. Quitting no longer hangs — it completes at the end of the exit fade.
+- Settings: the launcher has a dedicated screen now — the game font, the app theme, log sharing, update checks and reset.
+- Scaling filter: the picture's sharpness is a choice — Linear (the engine default), Bicubic (Catmull-Rom on the GPU: visibly sharper at no CPU cost) or xBRZ (for pixel art, on the CPU). The aspect ratio is always preserved — the filter only affects sharpness; the in-app help now says exactly that. The filter is experimental for now.
+- Library: a game's actions, on a long press of its tile, live in a Material 3 bottom sheet; the tiles respond to presses; the titles always reserve two lines, so the grid rows stay even. Covers are searched by the titles' original names — VNDB finds them more reliably than by the translator's captions.
 
 ## 2.6.2 — 2026-11-18
 
